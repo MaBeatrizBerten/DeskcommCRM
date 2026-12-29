@@ -190,9 +190,19 @@ const schema = z.object({
    */
   AI_CRED_AES_KEY: required("AI_CRED_AES_KEY"),
 
-  // Postgres direto do Supabase (Settings → Database) — só as rotas de skills
-  // instaláveis (import/install) usam `pg` cru (mesmo pool do agent-engine).
+  // Postgres direto (Railway / Supabase) — pool compartilhado do agent-engine e auth próprio.
+  DATABASE_URL: z.string().optional().default(""),
   SUPABASE_DB_URL: required("SUPABASE_DB_URL"),
+  // Segredo HS256 do módulo de autenticação próprio (mín. 32 chars).
+  AUTH_JWT_SECRET: isProd
+    ? z.string().min(32, "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção")
+    : z
+        .string()
+        .default("")
+        .refine(
+          (v) => v === "" || v.length >= 32,
+          "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres quando definido",
+        ),
   /**
    * A conexão de DDL do KIT (install.sh/update.sh/backup.sh), não do app.
    * O `docker-compose.prod.yml` entrega o `.env` inteiro ao app, ao worker e
@@ -770,14 +780,19 @@ const schema = z.object({
   RECADOS_CHAVE_PUBLICA: z.string().optional().default(""),
 });
 
-let parsed = schema.safeParse(process.env);
+const rawEnv: Record<string, string | undefined> = { ...process.env };
+if (rawEnv.DATABASE_URL && !rawEnv.SUPABASE_DB_URL) {
+  rawEnv.SUPABASE_DB_URL = rawEnv.DATABASE_URL;
+}
+
+let parsed = schema.safeParse(rawEnv);
 
 // Na fase de build da imagem Docker, semeia placeholders pras vars que faltam
 // (URL válida, passa .url()/.min(1)) e revalida — permite `next build` sem os
 // segredos de runtime. NUNCA acontece em runtime: lá process.env está completo
 // e este bloco não roda, então o boot real continua cobrando tudo.
 if (!parsed.success && isBuildPhase) {
-  const seeded: Record<string, string | undefined> = { ...process.env };
+  const seeded: Record<string, string | undefined> = { ...rawEnv };
   for (const key of Object.keys(parsed.error.flatten().fieldErrors)) {
     if (!seeded[key]) seeded[key] = "https://build-placeholder.invalid";
   }
@@ -794,6 +809,9 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+if (env.SUPABASE_DB_URL && !env.DATABASE_URL) {
+  env.DATABASE_URL = env.SUPABASE_DB_URL;
+}
 
 if (env.NODE_ENV === "production") {
   const vercelCron = process.env.CRON_SECRET?.trim();

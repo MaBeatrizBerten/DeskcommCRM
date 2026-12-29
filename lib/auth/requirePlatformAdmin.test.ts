@@ -7,21 +7,41 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("@/lib/auth/server", () => ({ mfaEmDividaEstrita: async () => h.divida }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      getUser: async () => ({ data: { user: { id: "pa-1" } } }),
-      mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal2" } }) },
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: async () => ({
+    user: {
+      id: "pa-1",
+      email: "admin@example.com",
+      email_confirmed_at: "2026-01-01T00:00:00.000Z",
+      user_metadata: {},
+      app_metadata: {},
+      last_sign_in_at: null,
+      banned_until: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
     },
-    from: () => {
-      const c: Record<string, unknown> = {};
-      c.select = () => c;
-      c.eq = () => c;
-      c.is = () => c;
-      c.maybeSingle = async () => ({ data: h.linha, error: null });
-      return c;
+    session: {
+      id: "sess-1",
+      user_id: "pa-1",
+      aal: "aal2",
+      not_after: null,
+      revoked_at: null,
+      created_at: "2026-01-01T00:00:00.000Z",
+      updated_at: "2026-01-01T00:00:00.000Z",
+    },
+    claims: {
+      sub: "pa-1",
+      session_id: "sess-1",
+      aal: "aal2",
+      role: "authenticated",
+      typ: "access",
+      iat: 0,
+      exp: 9999999999,
     },
   }),
+}));
+vi.mock("@/lib/db", () => ({
+  queryOne: async () => h.linha,
 }));
 
 import {

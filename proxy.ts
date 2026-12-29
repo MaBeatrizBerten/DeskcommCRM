@@ -1,9 +1,13 @@
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { cookieSecure } from "@/lib/supabase/cookie-secure";
 import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
-import { fetchDoServidor } from "@/lib/supabase/fetch-do-servidor";
-import { urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
+import { queryOne } from "@/lib/db";
+import {
+  clearAuthCookiesOnResponse,
+  readAuthTokensFromCookies,
+  setAuthCookiesOnResponse,
+} from "@/lib/auth/engine/cookies";
+import { rotateSession } from "@/lib/auth/engine/sessions";
+import { getSessionFromCookies } from "@/lib/auth/engine/service";
 import { isPublicPath } from "@/lib/auth/public-paths";
 import { CAMINHO_DO_TUNEL, recusaDoTunelDoSentry } from "@/lib/sentry/tunel";
 import { respostaDePonte } from "@/lib/auth/ponte-de-volta";
@@ -16,8 +20,6 @@ import {
   verifyImpersonateCookieEdge,
   IMPERSONATE_COOKIE_NAME_EDGE,
 } from "@/lib/impersonate/cookie-edge";
-
-const COOKIE_NAME = "sb-deskcomm-auth";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -82,61 +84,34 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  const supabase = createServerClient(
-    // #1082: base na URL pública, endereço interno só no transporte (ver
-    // `lib/supabase/fetch-do-servidor.ts`). O middleware não gera link, mas
-    // segue a mesma regra dos outros dois clients — um desenho só.
-    env.NEXT_PUBLIC_SUPABASE_URL,
-    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-    {
-      global: {
-        fetch: fetchDoServidor(
-          urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL),
-          env.NEXT_PUBLIC_SUPABASE_URL,
-        ),
-      },
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(cookiesToSet: { name: string; value: string; options: CookieOptions }[]) {
-          cookiesToSet.forEach(({ name, value, options }) => {
-            request.cookies.set(name, value);
-            response.cookies.set(name, value, options);
-          });
-        },
-      },
-      cookieOptions: {
-        name: COOKIE_NAME,
-        sameSite: "strict",
-        httpOnly: true,
-        secure: cookieSecure(),
-        path: "/",
-      },
-    },
-  );
-
-  // Validate JWT server-side (NEVER use getSession on backend per CLAUDE.md).
-  //
-  // #4326 item 1: esta chamada era uma ida ao GoTrue por aba, por fetch e por
-  // navegação — o proxy roda ANTES do handler, que desde o #3696 já lê a mesma
-  // validação de um cache curto. `validarIdentidade` usa a MESMA chave
-  // (`sessao:<hash dos cookies>`), então proxy e handler dividem a entrada:
-  // dentro da janela, uma ida ao `/auth/v1/user` serve as duas pontas. O teto
-  // do proxy para antes da margem de renovação do auth-js: é este `getUser()`
-  // que renova e devolve o cookie novo. Sem sessão reconhecível o caminho é o
-  // de antes.
-  // A autorização segue por requisição — o RPC de platform admin abaixo não
-  // entra nesse cache.
-  const {
+  const cookieList = request.cookies.getAll();
+  let {
     data: { user },
-  } = await validarIdentidade(() => supabase.auth.getUser(), request.cookies.getAll());
+  } = await validarIdentidade(async () => {
+    const ctx = await getSessionFromCookies(cookieList);
+    return { data: { user: ctx?.user ?? null }, error: null };
+  }, cookieList);
+
+  let clearedStaleCookies = false;
+  if (!user) {
+    const { refreshToken } = readAuthTokensFromCookies(cookieList);
+    if (refreshToken) {
+      const rotated = await rotateSession(refreshToken).catch(() => null);
+      if (rotated) {
+        user = rotated.user;
+        setAuthCookiesOnResponse(response, rotated.tokens);
+      } else {
+        clearedStaleCookies = true;
+        clearAuthCookiesOnResponse(response);
+      }
+    }
+  }
 
   if (!user) {
     // API routes must respond with JSON envelope (contract: {error:{code,message}})
     // — never redirect HTML to JSON consumers. UI routes redirect to /login as before.
     if (pathname.startsWith("/api/")) {
-      return new NextResponse(
+      const unauth = new NextResponse(
         JSON.stringify({
           error: {
             code: "unauthenticated",
@@ -151,6 +126,7 @@ export async function proxy(request: NextRequest) {
           },
         },
       );
+      return clearedStaleCookies ? clearAuthCookiesOnResponse(unauth) : unauth;
     }
     // Abertura "de fora" (ícone do app instalado no Android, link vindo de outro
     // app ou site): sob SameSite=Strict o navegador RETÉM o cookie de sessão
@@ -165,7 +141,8 @@ export async function proxy(request: NextRequest) {
     }
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("next", pathname + search);
-    return NextResponse.redirect(loginUrl);
+    const redir = NextResponse.redirect(loginUrl);
+    return clearedStaleCookies ? clearAuthCookiesOnResponse(redir) : redir;
   }
 
   // EPIC-11 S-11.07: validate impersonate cookie on /app/* paths. Middleware
@@ -189,11 +166,14 @@ export async function proxy(request: NextRequest) {
   }
 
   // /admin/* additionally requires platform_admin (early gate — authoritative
-  // check is server-side in `requirePlatformAdmin`). Skip the RPC for
+  // check is server-side in `requirePlatformAdmin`). Skip the check for
   // `/admin/forbidden` (rendered to non-admins, would otherwise loop).
   if (isAdminSurface && pathname.startsWith("/admin") && pathname !== "/admin/forbidden") {
-    const { data: isAdmin, error } = await supabase.rpc("fn_is_platform_admin");
-    if (error || !isAdmin) {
+    const pa = await queryOne<{ ok: number }>(
+      "select 1 as ok from public.platform_admins where user_id = $1 and revoked_at is null limit 1",
+      [user.id],
+    ).catch(() => null);
+    if (!pa) {
       return NextResponse.redirect(new URL("/admin/forbidden", request.url));
     }
   }

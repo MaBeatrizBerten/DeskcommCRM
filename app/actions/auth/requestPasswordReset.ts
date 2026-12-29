@@ -3,12 +3,13 @@
 import { headers } from "next/headers";
 
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
-import { createClient } from "@/lib/supabase/server";
+import { requestPasswordReset as requestPasswordResetWithEngine } from "@/lib/auth/engine/service";
 import { forgotPasswordSchema, type ForgotPasswordInput } from "@/lib/auth/schemas";
 import { audit, hashEmail } from "@/lib/audit";
 import { authRateLimited, AUTH_LIMITS } from "@/lib/auth/rate-limit";
 import { env } from "@/lib/env";
 import { semSmtpNaInstalacao } from "@/lib/email/estado";
+import { emailConfigurado } from "@/lib/email/roteador";
 
 export type RequestPasswordResetResult =
   | { ok: true }
@@ -51,24 +52,24 @@ export async function requestPasswordReset(
   // assim a resposta depende só da instalação, nunca do e-mail digitado. A
   // régua é compartilhada com quem AVISA (o painel de atualização), em
   // `lib/email/estado.ts`.
-  if (await semSmtpNaInstalacao()) return { ok: false, error: "smtp_not_configured" };
+  if ((await semSmtpNaInstalacao()) || !(await emailConfigurado())) {
+    return { ok: false, error: "smtp_not_configured" };
+  }
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.resetPasswordForEmail(parsed.data.email, {
-    // ?type=recovery sobrevive ao redirect do GoTrue (preserva query string
-    // existente ao anexar `code=`/`token_hash=`) — sem SMTP customizado o
-    // Supabase usa o template padrão dele, que só devolve `code` (PKCE), sem
-    // `type`; /auth/confirm depende deste param pra saber que é recovery.
-    redirectTo: `${origin}/auth/confirm?type=recovery`,
+  const result = await requestPasswordResetWithEngine({
+    email: parsed.data.email,
+    origin,
   });
 
-  if (error) {
-    if (error.status === 429) return { ok: false, error: "rate_limited" };
+  if (!result.ok) {
+    if (result.error === "email_unavailable") {
+      return { ok: false, error: "smtp_not_configured" };
+    }
     await audit({
       action: "auth.password_reset_request_failed",
       metadata: {
         email_hash: hashEmail(parsed.data.email),
-        reason: error.message,
+        reason: result.reason ?? result.error,
       },
       requestId,
       ip,

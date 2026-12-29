@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
 import { requireAuth, resolveActiveOrg } from "@/lib/auth/server";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies, updateUserMetadata } from "@/lib/auth/engine/service";
 import { ensureTenantForUser } from "@/lib/auth/provision";
 import { decidirConviteDoSignup } from "@/lib/auth/convite-no-signup";
 import { modoDeCadastro } from "@/lib/auth/politica-de-cadastro";
@@ -83,10 +83,8 @@ export async function recoverOrganization(name: string, planoId?: string): Promi
   const activeOrg = await resolveActiveOrg(user);
   if (activeOrg) redirect("/app");
 
-  const supabase = await createClient();
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser();
+  const ctx = await getSessionFromServerCookies();
+  const authUser = ctx?.user ?? null;
   if (!authUser) return { ok: false, error: "provision_failed" };
 
   // QUEM PERDEU O ACESSO NÃO É UM VISITANTE NOVO. Esta ação existe para a
@@ -150,9 +148,9 @@ export async function recoverOrganization(name: string, planoId?: string): Promi
       // A empresa só nasce na APROVAÇÃO, que lê o plano da conta
       // (`decide.ts`): a escolha fica guardada nela, pela sessão da própria pessoa.
       if (plano.data) {
-        const { error: erroDoPlano } = await supabase.auth.updateUser({ data: comPlano });
-        invalidarUsuario(authUser.id); // #3696: o metadata da sessão vai para o cache curto
-        if (erroDoPlano) throw new Error(`plano do pedido não gravado: ${erroDoPlano.message}`);
+        const resMeta = await updateUserMetadata({ userId: authUser.id, data: comPlano });
+        invalidarUsuario(authUser.id);
+        if (!resMeta.ok) throw new Error(`plano do pedido não gravado: ${resMeta.error ?? "erro"}`);
       }
       const pedido = await createRegistrationRequest(authUser.id, parsed.data);
       if (pedido.created) {

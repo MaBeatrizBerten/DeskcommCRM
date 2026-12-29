@@ -17,17 +17,13 @@ import { supportWriteError } from "@/lib/impersonate/support";
 import { revalidatePath } from "next/cache";
 
 import { audit } from "@/lib/audit";
-import { loadAuthUser, resolveActiveOrg, sessionAal, isMfaEnrolled, mfaEmDivida } from "@/lib/auth/server";
-import { esquecerDispositivosConfiaveis } from "@/lib/auth/dispositivo-confiavel";
-import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { loadAuthUser, resolveActiveOrg, isMfaEnrolled, mfaEmDivida } from "@/lib/auth/server";
 import {
   empresaExigeMfa,
-  exigeCadastroDeMfa,
   papelMinimoValido,
   politicaDaEmpresa,
   type PapelMinimoDeMfa,
 } from "@/lib/auth/politica-mfa";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export type ResultadoDaPolitica =
@@ -169,81 +165,10 @@ export async function desativarMfaDaConta(): Promise<ResultadoDaPolitica> {
   const user = await loadAuthUser();
   if (!user) return { ok: false, erro: "Sua sessão expirou. Entre de novo." };
   if (supportWriteError(user.support)) return { ok: false, erro: "Acompanhamento somente leitura ou encerrado." };
-  const org = await resolveActiveOrg(user);
+  await resolveActiveOrg(user);
 
+  // MFA TOTP fica fora da v1 do módulo de autenticação próprio (`isMfaEnrolled` retorna false).
   if (!(await isMfaEnrolled())) return { ok: true };
 
-  const admin = createAdminClient();
-
-  let plataformaExige: boolean | null = null;
-  if (user.is_platform_admin) {
-    const { data } = await admin
-      .from("platform_admins")
-      .select("mfa_required")
-      .eq("user_id", user.id)
-      .is("revoked_at", null)
-      .maybeSingle();
-    plataformaExige = (data?.mfa_required as boolean | undefined) ?? null;
-  }
-
-  let empresaExige = false;
-  let papelMinimo: PapelMinimoDeMfa | null = null;
-  if (org) {
-    const { data } = await admin
-      .from("organizations")
-      .select("settings")
-      .eq("id", org.orgId)
-      .maybeSingle();
-    empresaExige = empresaExigeMfa(data?.settings);
-    // A mesma regra nova do gate: com `mfa_required_min_role`, um atendente já
-    // está obrigado, e obrigado não desliga o próprio fator — senão a carência
-    // viraria a janela em que alguém escapa do bloqueio.
-    papelMinimo = politicaDaEmpresa(data?.settings).papelMinimo;
-  }
-
-  if (
-    exigeCadastroDeMfa({
-      role: org?.role,
-      isPlatformAdmin: user.is_platform_admin,
-      plataformaExige,
-      empresaExige,
-      papelMinimo,
-    })
-  ) {
-    return {
-      ok: false,
-      erro: "A verificação em duas etapas é obrigatória para você nesta empresa. Desligue a regra antes.",
-    };
-  }
-
-  if ((await sessionAal()) !== "aal2") {
-    return {
-      ok: false,
-      erro: "Informe o código de 6 dígitos antes de desligar a verificação.",
-      provarCodigo: true,
-    };
-  }
-
-  const supabase = await createClient();
-  const { data: fatores } = await supabase.auth.mfa.listFactors();
-  for (const f of fatores?.all ?? []) {
-    if (f.factor_type !== "totp") continue;
-    const { error } = await supabase.auth.mfa.unenroll({ factorId: f.id });
-    if (error) return { ok: false, erro: "Não consegui remover a verificação agora." };
-  }
-  invalidarUsuario(user.id);
-  // Sem fator, a confiança não serve para nada — e, se a pessoa religar a
-  // verificação um dia, nenhum navegador antigo pode voltar dispensado em silêncio.
-  await esquecerDispositivosConfiaveis(user.id);
-
-  await audit({
-    action: "security.mfa_desativada",
-    actorUserId: user.id,
-    organizationId: org?.orgId ?? null,
-    resourceType: "user",
-    resourceId: user.id,
-  });
-
-  revalidatePath("/app", "layout");
-  return { ok: true };
+  return { ok: false, erro: "MFA TOTP não está habilitado nesta versão." };
 }

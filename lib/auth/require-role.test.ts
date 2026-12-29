@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { orgAtivaDaApi, requireRole } from "@/lib/auth/require-role";
 import { loadAuthUser, mfaEmDividaEstrita, orgAtivaSemPortao } from "@/lib/auth/server";
 import { audit } from "@/lib/audit";
-import { createClient } from "@/lib/supabase/server";
+import { queryOne } from "@/lib/db";
 import type { AuthUser, Role } from "@/lib/auth/types";
 
 vi.mock("@/lib/auth/server", () => ({
@@ -22,7 +22,7 @@ vi.mock("@/lib/auth/server", () => ({
   loadAuthUser: vi.fn(),
   orgAtivaSemPortao: vi.fn(),
 }));
-vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
+vi.mock("@/lib/db", () => ({ queryOne: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 
 const USER_ID = "11111111-1111-4111-8111-111111111111";
@@ -56,12 +56,7 @@ function session(
   vi.mocked(orgAtivaSemPortao).mockResolvedValue(
     role ? { orgId: ORG_ID, name: "Org", role, org_status: opts.orgStatus ?? "active" } : null,
   );
-  vi.mocked(createClient).mockResolvedValue({
-    rpc: vi.fn(async (fn: string) =>
-      fn === "fn_user_role_in_org" ? { data: dbRole, error: null } : { data: null, error: null },
-    ),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  } as any);
+  vi.mocked(queryOne).mockResolvedValue(dbRole ? { role: dbRole } : null);
 }
 
 beforeEach(() => {
@@ -120,7 +115,7 @@ describe("requireRole — helper único (spec 13 §4)", () => {
       expect(body.error.code).toBe("password_change_required");
       expect(body.error.details).toEqual({ organization_id: ORG_ID });
       // Nada de consulta de papel: quem deve trocar a senha não vê o produto.
-      expect(createClient).not.toHaveBeenCalled();
+      expect(queryOne).not.toHaveBeenCalled();
       expect(audit).not.toHaveBeenCalled();
     });
 
@@ -222,14 +217,11 @@ describe("requireRole — helper único (spec 13 §4)", () => {
         role: roleInActive,
         org_status: "active",
       });
-      vi.mocked(createClient).mockResolvedValue({
-        rpc: vi.fn(async (fn: string, args: { p_org: string }) =>
-          fn === "fn_user_role_in_org"
-            ? { data: args.p_org === ORG_ID ? roleInActive : roleInOther, error: null }
-            : { data: null, error: null },
-        ),
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any);
+      vi.mocked(queryOne).mockImplementation(async (_sql, params) => {
+        const orgParam = params?.[1];
+        const r = orgParam === ORG_ID ? roleInActive : roleInOther;
+        return r ? { role: r } : null;
+      });
     }
 
     it("admin na org do recurso → ok, mesmo com org ativa diferente", async () => {
@@ -286,7 +278,7 @@ describe("org não operante e scope do platform admin (spec cobrança §4 item 4
     if (res.ok) throw new Error("unreachable");
     expect(res.response.status).toBe(403);
     expect((await res.response.json()).error.code).toBe("org_suspended");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
   });
 
   it("permiteOrgSuspensa libera a org suspensa (LGPD)", async () => {
@@ -315,7 +307,7 @@ describe("org não operante e scope do platform admin (spec cobrança §4 item 4
     const res = await requireRole("admin", { allowPlatformAdmin: true });
     expect(res.ok).toBe(false);
     if (!res.ok) expect((await res.response.json()).error.code).toBe("mfa_required");
-    expect(createClient).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
   });
 
   it("allowPlatformAdmin:'leitura' libera support_readonly", async () => {
@@ -326,7 +318,7 @@ describe("org não operante e scope do platform admin (spec cobrança §4 item 4
   it("CONTROLE: full com sessão em dia bypassa sem ler papel", async () => {
     session("viewer", { platformAdmin: true });
     expect((await requireRole("admin", { allowPlatformAdmin: true })).ok).toBe(true);
-    expect(createClient).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
   });
 
   it("org do RECURSO suspensa → org_suspended; com permiteOrgSuspensa segue ao papel", async () => {
@@ -338,10 +330,7 @@ describe("org não operante e scope do platform admin (spec cobrança §4 item 4
         { organization_id: OUTRA, organization_name: "B", role: "admin", org_status: "suspended" },
       ],
     });
-    vi.mocked(createClient).mockResolvedValue({
-      rpc: vi.fn(async () => ({ data: "admin", error: null })),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    } as any);
+    vi.mocked(queryOne).mockResolvedValue({ role: "admin" });
     const barrado = await requireRole("admin", { organizationId: OUTRA });
     expect(barrado.ok).toBe(false);
     if (!barrado.ok) expect((await barrado.response.json()).error.code).toBe("org_suspended");

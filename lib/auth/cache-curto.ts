@@ -370,6 +370,9 @@ export async function comCacheCurto<T>({
 /** `sb-<ref>-auth`, `sb-<ref>-auth.0`, `sb-<ref>-auth-token`… */
 const COOKIE_DE_SESSAO = /^sb-[A-Za-z0-9._-]*auth(-token)?(\.\d+)?$/;
 
+/** Cookie de access token JWT cru emitido pelo módulo de autenticação próprio. */
+const COOKIE_ACCESS_PROPRIO = "dsk_access_token";
+
 /** O prefixo que o `@supabase/ssr` usa para o valor em base64url. */
 const PREFIXO_BASE64 = "base64-";
 
@@ -385,28 +388,35 @@ export interface SessaoDosCookies {
  * para autorizar nada.
  *
  * ⚠️ O valor daqui é CHAVE DE CACHE, não permissão. Quem autoriza continua
- * sendo `supabase.auth.getUser()` (validado no servidor), como manda o
- * cabeçalho de `lib/supabase/server.ts` — `getSession()` segue proibido no
- * backend. Aqui só se responde "esta requisição trouxe o MESMO token da
- * anterior?", e o `exp` lido do próprio JWT é o teto do TTL.
+ * sendo a validação server-side da sessão. Aqui só se responde "esta requisição
+ * trouxe o MESMO token da anterior?", e o `exp` lido do próprio JWT é o teto do
+ * TTL.
  *
- * Devolve `null` quando não há cookie de sessão ou quando o formato não é
- * reconhecido (valor em base64url quebrado, JSON inválido). Para JWT sem `exp`
- * legível, devolve a chave com `expiraEm: null` — e quem chama não cacheia sem
- * teto. Nesses casos o cache de sessão simplesmente não é usado: a requisição
- * vai pelo caminho de sempre. Fail-open para o comportamento antigo — nunca
- * para "autorizado".
+ * Suporta tanto o cookie `dsk_access_token` (auth próprio v1, JWT HS256) quanto
+ * os cookies `sb-*-auth*` legados.
  */
 export function sessaoDosCookies(
   cookies: { name: string; value: string }[],
 ): SessaoDosCookies | null {
   try {
+    const cookieProprio = cookies.find(
+      (c) => c.name === COOKIE_ACCESS_PROPRIO && typeof c.value === "string" && c.value.length > 0,
+    );
+    if (cookieProprio) {
+      const chave = createHash("sha256")
+        .update(`${cookieProprio.name}=${cookieProprio.value}`)
+        .digest("hex")
+        .slice(0, 32);
+      const expiraEm = instanteDeExpiracaoDoJwt({ access_token: cookieProprio.value });
+      return { chave, expiraEm };
+    }
+
     const pedacos = cookies
       .filter((c) => COOKIE_DE_SESSAO.test(c.name) && !c.name.includes("code-verifier"))
       .sort((a, b) => a.name.localeCompare(b.name));
     if (pedacos.length === 0) return null;
 
-    // Junta os pedaços na ordem dos nomes (`...auth`, `...auth.0`, `...auth.1`).
+    // Junta os pedacos na ordem dos nomes (`...auth`, `...auth.0`, `...auth.1`).
     const bruto = pedacos.map((c) => c.value).join("");
     if (!bruto) return null;
 

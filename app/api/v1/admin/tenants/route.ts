@@ -234,7 +234,10 @@ export async function POST(req: NextRequest) {
           orgName: org.display_name,
           inviterId: adminCtx.user.id,
           inviterName:
-            adminCtx.user.user_metadata?.full_name ?? adminCtx.user.email ?? "Administrador",
+            (typeof adminCtx.user.user_metadata?.full_name === "string" &&
+              adminCtx.user.user_metadata.full_name.trim()) ||
+            adminCtx.user.email ||
+            "Administrador",
           requestId,
           inviteId: org.invite_id,
           issuedAt: org.issued_at,

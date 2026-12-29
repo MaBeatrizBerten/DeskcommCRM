@@ -1,12 +1,17 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
-import { createClient } from "@/lib/supabase/server";
+import { clearAuthCookiesOnStore } from "@/lib/auth/engine/cookies";
+import {
+  getSessionFromServerCookies,
+  signOut as signOutWithEngine,
+  updatePassword as updatePasswordWithEngine,
+} from "@/lib/auth/engine/service";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { invalidarSessao, invalidarUsuario, sessaoDosCookies } from "@/lib/auth/cache-curto";
 import { logger } from "@/lib/logger";
 import { resetPasswordSchema, type ResetPasswordInput } from "@/lib/auth/schemas";
 import { validarSenhaComContexto } from "@/lib/auth/senha-contextual";
@@ -14,9 +19,7 @@ import { parseAcceptLanguage } from "@/lib/i18n/idiomas";
 import { audit } from "@/lib/audit";
 import {
   bloqueioProgressivoDeConta,
-  devolverTentativaDeMfa,
   liberarBloqueioProgressivo,
-  reservarTentativaDeMfa,
 } from "@/lib/auth/rate-limit";
 import { loadAuthUser } from "@/lib/auth/server";
 import { zerarTentativasNoServico } from "@/lib/auth/tentativas-no-servico";
@@ -36,11 +39,6 @@ export type UpdatePasswordResult = {
   details?: Record<string, unknown>;
 };
 
-/**
- * Define a nova senha dentro da sessão de recovery (estabelecida pelo link do
- * e-mail via /auth/confirm). Ao concluir, encerra a sessão e redireciona para
- * /login?reset=success — o usuário prova a senha nova num login limpo.
- */
 export async function updatePassword(
   input: ResetPasswordInput,
 ): Promise<UpdatePasswordResult> {
@@ -53,45 +51,14 @@ export async function updatePassword(
     };
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return { ok: false, error: "session_expired" };
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
+  if (!user || !ctx) return { ok: false, error: "session_expired" };
 
   const hdrs = await headers();
   const requestId = hdrs.get("x-request-id");
   const ip = ipDoCliente(hdrs);
   const userAgent = hdrs.get("user-agent") ?? null;
-
-  // Conta com MFA: a sessão de recovery entra em AAL1, mas o GoTrue recusa a
-  // troca de senha em AAL1 quando há fator verificado ("AAL2 session is
-  // required..."). Elevamos para AAL2 com um challenge TOTP antes do update.
-  const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-  if (aal?.currentLevel === "aal1" && aal?.nextLevel === "aal2") {
-    if (!parsed.data.mfa_code) return { ok: false, error: "mfa_required" };
-    const { data: factors } = await supabase.auth.mfa.listFactors();
-    const totp = factors?.totp?.[0];
-    if (!totp) return { ok: false, error: "update_failed" };
-    // Mesmo balde por usuário do verifyMfa: o código conferido aqui é o mesmo.
-    if ((await reservarTentativaDeMfa(user.id)) === null) return { ok: false, error: "mfa_locked" };
-    const { data: challenge, error: chErr } = await supabase.auth.mfa.challenge({
-      factorId: totp.id,
-    });
-    if (chErr || !challenge) {
-      await devolverTentativaDeMfa(user.id);
-      return { ok: false, error: "mfa_invalid" };
-    }
-    const { error: verifyErr } = await supabase.auth.mfa.verify({
-      factorId: totp.id,
-      challengeId: challenge.id,
-      code: parsed.data.mfa_code,
-    });
-    if (verifyErr) {
-      return { ok: false, error: verifyErr.status === 429 ? "mfa_locked" : "mfa_invalid" };
-    }
-    await devolverTentativaDeMfa(user.id);
-  }
 
   let authUser: Awaited<ReturnType<typeof loadAuthUser>> = null;
   try {
@@ -109,22 +76,20 @@ export async function updatePassword(
     return { ok: false, error: "validation_error", details: { password: [erroDeContexto] } };
   }
 
-  const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
+  const result = await updatePasswordWithEngine({
+    userId: user.id,
+    newPassword: parsed.data.password,
+    rejectSamePassword: true,
+  });
 
-  if (error) {
-    if (/different from the old password/i.test(error.message)) {
+  if (!result.ok) {
+    if (result.error === "same_password") {
       return { ok: false, error: "same_password" };
-    }
-    // O bcrypt corta em 72 bytes: o schema já recusa o caso normal, mas a
-    // versão do GoTrue pode divergir da nossa régua. Causa conhecida tem
-    // código próprio — não cai no genérico.
-    if (/cannot be longer than 72 characters/i.test(error.message)) {
-      return { ok: false, error: "password_too_long" };
     }
     await audit({
       action: "auth.password_reset_failed",
       actorUserId: user.id,
-      metadata: { reason: error.message },
+      metadata: { reason: result.reason ?? result.error },
       requestId,
       ip,
       userAgent,
@@ -132,13 +97,8 @@ export async function updatePassword(
     return { ok: false, error: "update_failed" };
   }
 
-  await limparSenhaProvisoria(supabase, user.id, requestId);
+  await limparSenhaProvisoria(user.id, requestId);
 
-  // O DESBLOQUEIO (issue #4743, item 1). Este é o caminho real medido no
-  // produto: `/login` → "esqueci a senha" → link do e-mail → `/auth/confirm`
-  // (sessão de recuperação) → é aqui que a senha nova é gravada. Sem esta
-  // limpeza, o castigo de 30 minutos seguraria a conta DEPOIS de o dono já ter
-  // provado que controla o e-mail e trocado a senha.
   await zerarTentativasNoServico(user.id, "senha");
   const emailDaConta = user.email ?? null;
   if (emailDaConta) {
@@ -148,8 +108,6 @@ export async function updatePassword(
       await audit({
         action: "auth.login_bloqueio_removido",
         actorUserId: user.id,
-        // Sem o e-mail, nem em hash: a linha já tem o `actorUserId`, e o
-        // evento responde "a conta destravou e por quê", não "de quem é".
         metadata: { degrau: antes.degrau },
         requestId,
         ip,
@@ -167,29 +125,22 @@ export async function updatePassword(
     userAgent,
   });
 
-  await supabase.auth.signOut();
+  const store = await cookies();
+  const sessao = sessaoDosCookies(store.getAll());
+  await signOutWithEngine({ sessionId: ctx.session.id, userId: user.id, scope: "local" });
+  clearAuthCookiesOnStore(store);
+  invalidarUsuario(user.id);
+  if (sessao) invalidarSessao(sessao.chave);
   redirect("/login?reset=success");
 }
 
-/**
- * A pessoa acabou de escolher a própria senha, então a senha provisória
- * (#3876) deixou de valer: a marca sai, a mesma garantia da troca do primeiro
- * acesso. Sem isto, quem recuperou a senha ainda passava pela tela de troca.
- *
- * A leitura é com a sessão (a RLS mostra à pessoa os próprios vínculos); a
- * escrita é com o cliente de serviço, porque a sessão não escreve a marca
- * (gatilho da migration 9381). A senha nova já valeu: uma falha aqui é
- * registrada e não desfaz a recuperação — o pior caso é uma troca a mais.
- */
 async function limparSenhaProvisoria(
-  supabase: Awaited<ReturnType<typeof createClient>>,
   userId: string,
   requestId: string | null,
 ): Promise<void> {
-  // A marca mora no vínculo, e vínculo não se escreve em acompanhamento (a regra
-  // é uma só, `permanentAccessError`). Quem acompanha não tem vínculo marcado.
   if (permanentAccessError((await loadAuthUser())?.support)) return;
-  const { data: marcados, error: leErr } = await supabase
+  const admin = createAdminClient();
+  const { data: marcados, error: leErr } = await admin
     .from("user_organizations")
     .select("organization_id")
     .eq("user_id", userId)
@@ -205,7 +156,7 @@ async function limparSenhaProvisoria(
     }
     return;
   }
-  const { error } = await createAdminClient()
+  const { error } = await admin
     .from("user_organizations")
     .update({ senha_provisoria: false })
     .in("organization_id", orgs)

@@ -1,15 +1,15 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { safeNext } from "@/lib/auth/safe-next";
 
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
-import { createClient } from "@/lib/supabase/server";
+import { setAuthCookiesOnStore } from "@/lib/auth/engine/cookies";
+import { signInWithPassword as signInWithEngine } from "@/lib/auth/engine/service";
 import { loginSchema, type LoginInput } from "@/lib/auth/schemas";
 import { audit, hashEmail } from "@/lib/audit";
-import { reconhecerDispositivoConfiavel } from "@/lib/auth/dispositivo-confiavel";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
 import {
   authRateLimited,
@@ -47,22 +47,11 @@ export async function signInWithPassword(input: LoginInput, next?: string): Prom
     };
   }
 
-  const supabase = await createClient();
   const hdrs = await headers();
   const requestId = hdrs.get("x-request-id");
   const ip = ipDoCliente(hdrs);
   const userAgent = hdrs.get("user-agent") ?? null;
 
-  // Antes de falar com o GoTrue: sem isto, tentar senha era de graça e
-  // ilimitado (issue #64). Conta por IP e por conta — o ataque distribuído
-  // contra um e-mail só não aparece na contagem por IP.
-  //
-  // O bloqueio progressivo (issue #4743) é a janela do dia (vira à meia-noite
-  // UTC): a de 5 min zera, e 5 erros a cada 5 min davam ~1.440 tentativas por
-  // dia contra a mesma conta.
-  // O balde é derivado do e-mail APRESENTADO, exista a conta ou não, então a
-  // resposta é a mesma sequência para e-mail inexistente — o bloqueio não pode
-  // virar oráculo de enumeração.
   const bloqueio = await bloqueioProgressivoDeConta(parsed.data.email);
   if (
     (await authRateLimited("login", null, AUTH_LIMITS.login)) ||
@@ -70,11 +59,6 @@ export async function signInWithPassword(input: LoginInput, next?: string): Prom
     bloqueio.bloqueado
   ) {
     await audit({
-      // A tentativa barrada é SEMPRE `auth.login_rate_limited`, como antes da
-      // régua: o evento do degrau (`auth.login_bloqueio_*`) é gravado uma vez,
-      // quando o castigo nasce (abaixo). Gravá-lo de novo a cada tentativa
-      // barrada faria a auditoria parecer ter tido vários bloqueios. O degrau
-      // vai anotado ao lado.
       action: "auth.login_rate_limited",
       metadata: bloqueio.bloqueado
         ? {
@@ -90,27 +74,23 @@ export async function signInWithPassword(input: LoginInput, next?: string): Prom
     return { ok: false, error: "rate_limited" };
   }
 
-  const { data, error } = await supabase.auth.signInWithPassword({
+  const result = await signInWithEngine({
     email: parsed.data.email,
     password: parsed.data.password,
   });
 
-  if (error || !data.user) {
-    // Só senha errada gasta o orçamento da conta.
+  if (!result.ok) {
     const degrau = await registrarFalhaDeLogin(parsed.data.email, AUTH_LIMITS.login);
     await audit({
       action: "auth.login_failed",
       metadata: {
         email_hash: hashEmail(parsed.data.email),
-        reason: error?.message ?? "unknown",
+        reason: result.error,
       },
       requestId,
       ip,
       userAgent,
     });
-    // O degrau que ACABOU de nascer tem evento próprio (issue #4743): quem lê a
-    // auditoria depois precisa distinguir "errou a senha" de "a conta entrou em
-    // bloqueio de 30 minutos" sem inferir nada.
     if (degrau) {
       await audit({
         action: degrau.acao,
@@ -127,25 +107,13 @@ export async function signInWithPassword(input: LoginInput, next?: string): Prom
     return { ok: false, error: "invalid_credentials" };
   }
 
-  // Entrar de novo é o jeito que a pessoa tem de "atualizar" o que vê. O cache
-  // curto de autorização só é derrubado por quem escreve PELO APP; vínculo
-  // gravado por fora (seed, worker, SQL) esperaria o TTL. Um MISS por login.
-  invalidarUsuario(data.user.id);
-
-  // MFA gating — if the user has any verified TOTP factor enrolled, they must
-  // complete the challenge in /login/mfa before reaching the app.
-  const { data: factorsData } = await supabase.auth.mfa.listFactors();
-  const verifiedTotp = factorsData?.totp?.find((f) => f.status === "verified");
-  const confiavel =
-    !!verifiedTotp && !!data.session && (await reconhecerDispositivoConfiavel(data.user.id, verifiedTotp.id, data.session.access_token));
-  if (verifiedTotp && !confiavel) {
-    return { ok: false, error: "mfa_required", challengeId: verifiedTotp.id };
-  }
+  setAuthCookiesOnStore(await cookies(), result.tokens);
+  invalidarUsuario(result.user.id);
 
   await audit({
     action: "auth.login_success",
-    actorUserId: data.user.id,
-    metadata: confiavel ? { mfa: "dispositivo_confiavel" } : {},
+    actorUserId: result.user.id,
+    metadata: {},
     requestId,
     ip,
     userAgent,

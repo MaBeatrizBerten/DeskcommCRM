@@ -4,7 +4,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
-import { createClient } from "@/lib/supabase/server";
+import { updatePassword as updatePasswordWithEngine } from "@/lib/auth/engine/service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resetPasswordSchema, type ResetPasswordInput } from "@/lib/auth/schemas";
 import { validarSenhaComContexto } from "@/lib/auth/senha-contextual";
@@ -107,17 +107,20 @@ export async function trocarSenhaProvisoria(
   const ip = ipDoCliente(hdrs);
   const userAgent = hdrs.get("user-agent") ?? null;
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
+  const result = await updatePasswordWithEngine({
+    userId: user.id,
+    newPassword: parsed.data.password,
+    rejectSamePassword: true,
+  });
 
-  if (error) {
-    if (/different from the old password/i.test(error.message)) {
+  if (!result.ok) {
+    if (result.error === "same_password") {
       return { ok: false, error: "same_password" };
     }
     await audit({
       action: "auth.password_change_failed",
       actorUserId: user.id,
-      metadata: { reason: error.code ?? "update_failed" },
+      metadata: { reason: result.error },
       requestId,
       ip,
       userAgent,
