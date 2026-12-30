@@ -37,6 +37,7 @@
  * em vez de achar que o envio travou sem motivo.
  */
 import { contatoRestringido } from "./guarda-do-contato";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { audit } from "@/lib/audit";
 import { dentroDaJanela } from "./janela";
 import { avancarDiasUteis } from "./dias-uteis";
@@ -360,9 +361,9 @@ async function processarInscricao(admin: Admin, inscricao: InscricaoRow, agora: 
     const ownerId = (leadRow as { owner_user_id: string | null } | null)?.owner_user_id;
     if (ownerId) {
       try {
-        const { data } = await admin.auth.admin.getUserById(ownerId);
-        nomeDoVendedor = (data?.user?.user_metadata?.full_name as string | undefined) ?? null;
-        emailDoVendedor = data?.user?.email ?? null;
+        const user = await adminAuth.getUserById(ownerId);
+        nomeDoVendedor = (user?.user_metadata?.full_name as string | undefined) ?? null;
+        emailDoVendedor = user?.email || null;
       } catch {
         // Sem nome/e-mail do dono: o envio segue com o remetente padrão da instalação.
       }
@@ -478,8 +479,8 @@ async function criarTarefaDoPasso(
     .eq("id", inscricao.contact_id).eq("organization_id", inscricao.organization_id).maybeSingle();
   let nomeDoVendedor: string | null = null;
   if (ownerId && passo.titulo.includes("{{vendedor}}")) {
-    const { data } = await admin.auth.admin.getUserById(ownerId);
-    nomeDoVendedor = (data?.user?.user_metadata?.full_name as string | undefined) ?? null;
+    const user = await adminAuth.getUserById(ownerId);
+    nomeDoVendedor = (user?.user_metadata?.full_name as string | undefined) ?? null;
   }
   const titulo = renderizarComLead(passo.titulo, { nomeDoContato: nomeDoContato(contato), nomeDoVendedor, segmento: configuracao.tagDoSegmento });
   if (/\{\{\s*[a-z_]+\s*\}\}/.test(titulo)) throw new Error("cadencia_variable_missing");

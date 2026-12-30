@@ -65,6 +65,7 @@ import {
 } from "@/lib/cobranca/limites";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { createTeamUserSchema, validateRequest } from "@/lib/schemas";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { logger } from "@/lib/logger";
@@ -179,26 +180,28 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   const senha = gerarSenhaProvisoria();
-  const { data: criado, error: criaErr } = await admin.auth.admin.createUser({
+  const criado = await adminAuth.createUser({
     email,
     password: senha,
     // Quem prova que a pessoa é quem diz ser é quem administra a empresa. Sem
     // isto a conta nasceria pendente de um e-mail que, por definição, não vai
     // sair — e o login recusaria "e-mail não confirmado".
-    email_confirm: true,
-    user_metadata: { full_name: input.full_name },
+    emailConfirm: true,
+    userMetadata: { full_name: input.full_name },
   });
 
-  if (criaErr || !criado?.user) {
-    const motivo = jaExisteConta(criaErr?.message) ? "email_ja_tem_conta" : "gotrue_recusou";
-    // A mensagem do GoTrue pode citar a requisição — e ela tem a senha. Só o
-    // status/código entram no log.
+  if (criado.error || !criado.user) {
+    const motivo =
+      criado.error === "email_exists" || jaExisteConta(criado.message)
+        ? "email_ja_tem_conta"
+        : "gotrue_recusou";
+    // A mensagem do erro pode citar a requisição — e ela tem a senha. Só o
+    // código entra no log.
     logger.warn("team.users: createUser recusou", {
       organization_id: activeOrg.orgId,
       request_id: requestId,
       motivo,
-      status: criaErr?.status,
-      code: criaErr?.code,
+      code: criado.error,
     });
     // Sem `organizationId` de propósito: a linha fica na auditoria do dono da
     // instalação, junto com o motivo real.
@@ -239,13 +242,13 @@ export async function POST(req: NextRequest): Promise<Response> {
      * devolve a operação ao estado anterior. Falha do delete é registrada, não
      * engole a resposta: o cliente precisa saber que NÃO deu certo.
      */
-    const { error: desfazErr } = await admin.auth.admin.deleteUser(userId);
-    if (desfazErr) {
+    const desfaz = await adminAuth.deleteUser(userId);
+    if (!desfaz.ok) {
       logger.error("team.users: vínculo falhou e a conta não pôde ser removida", {
         organization_id: activeOrg.orgId,
         request_id: requestId,
         user_id: userId,
-        causa: desfazErr.message,
+        causa: desfaz.error,
       });
     }
     const limite = traduzirLimiteDoPlano(vinculoErr, authUser.idioma);

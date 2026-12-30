@@ -49,34 +49,87 @@ function semBarraFinal(url: string): string {
  * chamada, nunca na hora de criar o client. É o que permite ao teste trocar o
  * fetch global e observar o destino sem tocar no SDK.
  */
-export function fetchDoServidor(urlInterna: string, urlPublica: string): typeof globalThis.fetch {
+export interface OpcoesPontePostgrest {
+  /** URL interna do PostgREST standalone (ex.: http://postgrest.railway.internal:3000), já normalizada. Vazio = fallback Supabase. */
+  postgrestUrl?: string;
+  /**
+   * Resolve o Bearer JWT para requisições PostgREST (`/rest/v1...`).
+   * - `string`: define `Authorization: Bearer <token>`.
+   * - `null`: quando `postgrestUrl` está ativa, remove `Authorization` para cair na role `anon`
+   *   em vez de enviar a Supabase anon key (que falharia validação contra `PGRST_JWT_SECRET`).
+   * - `undefined`: preserva o header `Authorization` montado pelo SDK (fallback de transição).
+   */
+  resolvePostgrestAuth?: () => Promise<string | null | undefined> | string | null | undefined;
+}
+
+export function fetchDoServidor(
+  urlInterna: string,
+  urlPublica: string,
+  opcoes?: OpcoesPontePostgrest,
+): typeof globalThis.fetch {
   const interna = semBarraFinal(urlInterna);
   const publica = semBarraFinal(urlPublica);
+  const postgrest = semBarraFinal(opcoes?.postgrestUrl ?? "");
+  const restPrefix = publica ? `${publica}/rest/v1` : "";
+  const resolvePostgrestAuth = opcoes?.resolvePostgrestAuth;
 
-  if (!interna || interna === publica) {
+  if ((!interna || interna === publica) && !postgrest && !resolvePostgrestAuth) {
     return (input, init) => globalThis.fetch(input, init);
   }
 
-  const desviar = (alvo: string): string => {
+  const ehPostgrest = (alvo: string): boolean =>
+    Boolean(restPrefix) &&
+    (alvo === restPrefix ||
+      alvo.startsWith(`${restPrefix}/`) ||
+      alvo.startsWith(`${restPrefix}?`));
+
+  const reescreverPostgrest = (alvo: string): string => {
+    const resto = alvo.slice(restPrefix.length);
+    if (resto === "") return `${postgrest}/`;
+    if (resto.startsWith("?")) return `${postgrest}/${resto}`;
+    return `${postgrest}${resto}`;
+  };
+
+  const desviarPadrao = (alvo: string): string => {
+    if (!interna || interna === publica) return alvo;
     if (alvo === publica) return interna;
     if (alvo.startsWith(`${publica}/`)) return interna + alvo.slice(publica.length);
     return alvo;
   };
 
-  return (input, init) => {
+  return async (input, init) => {
+    const alvoOriginal =
+      typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const isRest = ehPostgrest(alvoOriginal);
+    const destino = isRest && postgrest ? reescreverPostgrest(alvoOriginal) : desviarPadrao(alvoOriginal);
+
+    let nextInit = init;
+    if (isRest && resolvePostgrestAuth) {
+      const token = await resolvePostgrestAuth();
+      if (token !== undefined) {
+        const headers = new Headers(
+          init?.headers ?? (input instanceof Request ? input.headers : undefined),
+        );
+        if (typeof token === "string" && token.length > 0) {
+          headers.set("Authorization", `Bearer ${token}`);
+        } else if (token === null && postgrest) {
+          headers.delete("Authorization");
+        }
+        nextInit = { ...init, headers };
+      }
+    }
+
     if (typeof input === "string") {
-      return globalThis.fetch(desviar(input), init);
+      return globalThis.fetch(destino, nextInit);
     }
 
     if (input instanceof URL) {
-      const destino = desviar(input.href);
-      return globalThis.fetch(destino === input.href ? input : new URL(destino), init);
+      return globalThis.fetch(destino === input.href ? input : new URL(destino), nextInit);
     }
 
     // O SDK do Supabase sempre passa string; o Request está aqui para o
     // `global.fetch` ser honesto, não para um caso de uso do produto.
-    const destino = desviar(input.url);
-    if (destino === input.url) return globalThis.fetch(input, init);
-    return globalThis.fetch(new Request(destino, input as unknown as RequestInit), init);
+    if (destino === input.url) return globalThis.fetch(input, nextInit);
+    return globalThis.fetch(new Request(destino, input as unknown as RequestInit), nextInit);
   };
 }

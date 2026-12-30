@@ -59,6 +59,7 @@ import {
   requirePlatformAdminEscrita,
   type PlatformAdminContext,
 } from "@/lib/auth/requirePlatformAdmin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
 import { marcaDaSaida } from "@/lib/branding/saida";
 import { sendEmail } from "@/lib/email/roteador";
@@ -159,11 +160,11 @@ export async function PATCH(
     );
   }
 
-  const { data: atual, error: leituraErr } = await admin.auth.admin.getUserById(userId);
-  if (leituraErr || !atual?.user) {
+  const atual = await adminAuth.getUserById(userId);
+  if (!atual) {
     return fail("not_found", "Login não encontrado.", 404, { requestId });
   }
-  const anterior = (atual.user.email ?? "").toLowerCase();
+  const anterior = (atual.email ?? "").toLowerCase();
   if (anterior === email) {
     return fail("state_conflict", "Este já é o e-mail desta pessoa.", 409, { requestId });
   }
@@ -206,7 +207,7 @@ export async function PATCH(
         title: traduzir("E-mail de login trocado pelo administrador da plataforma", v.idioma),
         body: preencher(
           traduzir("O e-mail de login de {nome} foi trocado pelo administrador da plataforma em {data}.", v.idioma),
-          { nome: nomeParaOAviso(atual.user.user_metadata, v.idioma), data: dataNoFuso(tagDeIdioma(v.idioma), v.fuso) },
+          { nome: nomeParaOAviso(atual.user_metadata, v.idioma), data: dataNoFuso(tagDeIdioma(v.idioma), v.fuso) },
         ),
       })),
     )
@@ -221,13 +222,13 @@ export async function PATCH(
   }
   const avisosNaCentral = (itens as Array<{ id: string }>).map((i) => i.id);
 
-  const { error } = await admin.auth.admin.updateUserById(userId, {
+  const updated = await adminAuth.updateUserById(userId, {
     email,
-    email_confirm: true,
+    emailConfirm: true,
   });
   // #3696: o `getUser` da pessoa está no cache curto; sem isto, o e-mail velho segue até 30 s.
   invalidarUsuario(userId);
-  if (error) {
+  if (updated.error) {
     // Compensação: os avisos diziam que a troca aconteceu, e ela não aconteceu.
     const { error: desfazerErr } = await admin
       .from("agent_inbox_items")
@@ -240,12 +241,7 @@ export async function PATCH(
         erro: desfazerErr.message,
       });
     }
-    // GoTrue: `email_exists` (422) quando outro login já usa o endereço.
-    const code = (error as { code?: string }).code;
-    if (
-      code === "email_exists" ||
-      /already (been )?registered|already exists/i.test(error.message)
-    ) {
+    if (updated.error === "email_exists") {
       return fail(
         "state_conflict",
         "Este e-mail já é usado por outro login nesta instalação.",
@@ -254,11 +250,6 @@ export async function PATCH(
           requestId,
         },
       );
-    }
-    if (code === "validation_failed" || code === "email_address_invalid") {
-      return fail("validation_failed", "O provedor de autenticação recusou este e-mail.", 400, {
-        requestId,
-      });
     }
     return fail("internal_error", "Não foi possível trocar o e-mail agora.", 500, { requestId });
   }
@@ -269,7 +260,7 @@ export async function PATCH(
   if (anterior) {
     try {
       const idioma = normalizarIdioma(
-        typeof atual.user.user_metadata?.locale === "string" ? atual.user.user_metadata.locale : null,
+        typeof atual.user_metadata?.locale === "string" ? atual.user_metadata.locale : null,
       );
       const marca = await marcaDaSaida(id, { semMemo: true });
       const corpo = buildAvisoDeTrocaDeEmail({ marca, idioma, data: dataNoFuso(idioma, fusoDaOrg) });

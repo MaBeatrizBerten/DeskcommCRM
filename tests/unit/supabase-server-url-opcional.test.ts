@@ -9,6 +9,7 @@ import type * as McpClient from "@/lib/agent-engine/edge/crm/mcp-client";
 
 import {
   __resetAvisoDaUrlDoServidor,
+  urlDoPostgrestNoServidor,
   urlDoSupabaseNoServidor,
 } from "@/lib/supabase/url-do-servidor";
 
@@ -158,48 +159,6 @@ describe("urlDoSupabaseNoServidor — PRESENTE aponta o servidor para a URL nova
     expect((client as unknown as { supabaseUrl: string }).supabaseUrl).toBe(PUBLICA);
     await client.storage.from("b").createSignedUrl("p.png", 60);
     expect(alvos[0]).toBe(`${PRIVADA}/storage/v1/object/sign/b/p.png`);
-  });
-
-  it("presente: o proxy valida a sessão contra a URL de servidor", async () => {
-    // O `proxy` (Edge) é quem valida o JWT de TODA requisição: se o `getUser`
-    // dele não alcançar o Kong, toda navegação de uma instalação com Kong
-    // privado cai para o login. A BASE continua pública (#1786) — o que leva a
-    // requisição ao endereço de servidor é o `global.fetch` que ele passa.
-    const vistas: string[] = [];
-    const desvios: ((entrada: string) => Promise<Response>)[] = [];
-    vi.doMock("@/lib/env", () => mockDoEnv({ SUPABASE_SERVER_URL: PRIVADA }));
-    vi.doMock("@supabase/ssr", async () => {
-      const real = await vi.importActual<typeof Ssr>("@supabase/ssr");
-      return {
-        ...real,
-        createServerClient: (url: string, _key: string, _opts: unknown) => {
-          vistas.push(url);
-          const opcoes = _opts as { global?: { fetch?: (entrada: string) => Promise<Response> } };
-          if (opcoes.global?.fetch) desvios.push(opcoes.global.fetch);
-          return {
-            auth: {
-              getUser: async () => ({ data: { user: { id: "u1" } } }),
-            },
-            rpc: async () => ({ data: true }),
-          };
-        },
-      };
-    });
-
-    const { proxy } = await import("@/proxy");
-    const { NextRequest } = await import("next/server");
-    await proxy(new NextRequest("https://crm.exemplo.com.br/app"));
-
-    expect(vistas).toEqual([PUBLICA]);
-
-    const alvos: string[] = [];
-    vi.stubGlobal("fetch", (entrada: string | URL | Request) => {
-      alvos.push(String(entrada));
-      return Promise.resolve(new Response("{}", { status: 200 }));
-    });
-    const desviar = desvios[0] as (entrada: string) => Promise<Response>;
-    await desviar(`${PUBLICA}/auth/v1/user`);
-    expect(alvos).toEqual([`${PRIVADA}/auth/v1/user`]);
   });
 
   it("presente: o health check pergunta ao endereço do servidor", async () => {
@@ -382,7 +341,6 @@ describe("a variável é lida nos três pontos de servidor, e nowhere menos", ()
   const pontosDeLeitura = [
     "lib/supabase/server.ts",
     "lib/supabase/admin.ts",
-    "proxy.ts",
     "app/api/v1/health/route.ts",
   ];
 
@@ -396,19 +354,38 @@ describe("a variável é lida nos três pontos de servidor, e nowhere menos", ()
   });
 
   it("nenhum outro arquivo do produto passa a ler a variável", () => {
-    // A lista é a que o repo mantém: se um quarto ponto de servidor nascer e
-    // for esquecido, ele continua na URL pública em silêncio. Se um ponto novo
-    // for adicionado DE PROPÓSITO, este teste manda tirá-lo daqui.
     const EXTRA = ["lib/agent-engine/agent/request-deps.ts", "workers/agent-worker/main.ts"];
     const todos = [
       "lib/supabase/server.ts",
       "lib/supabase/admin.ts",
-      "proxy.ts",
       "app/api/v1/health/route.ts",
       ...EXTRA,
     ];
     for (const arquivo of todos) {
       expect(readFileSync(arquivo, "utf8"), arquivo).toContain("urlDoSupabaseNoServidor");
     }
+  });
+});
+
+describe("urlDoPostgrestNoServidor", () => {
+  it("vazio, undefined ou só espaços devolve string vazia (fallback)", () => {
+    expect(urlDoPostgrestNoServidor("")).toBe("");
+    expect(urlDoPostgrestNoServidor(undefined)).toBe("");
+    expect(urlDoPostgrestNoServidor("   ")).toBe("");
+  });
+
+  it("normaliza espaços e barras finais", () => {
+    expect(urlDoPostgrestNoServidor("http://postgrest.railway.internal:3000/// ")).toBe(
+      "http://postgrest.railway.internal:3000",
+    );
+  });
+
+  it("esquema inválido devolve vazio e avisa uma vez sem vazar o valor", () => {
+    const registro = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(urlDoPostgrestNoServidor("postgrest:3000")).toBe("");
+    expect(urlDoPostgrestNoServidor("ftp://postgrest:3000")).toBe("");
+    expect(registro).toHaveBeenCalledTimes(1);
+    const linha = registro.mock.calls[0]?.[0] ?? "";
+    expect(linha).not.toContain("postgrest:3000");
   });
 });

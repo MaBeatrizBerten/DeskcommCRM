@@ -25,9 +25,12 @@ const h = vi.hoisted(() => ({
   auditadas: [] as Record<string, unknown>[],
   inseridas: [] as Record<string, unknown>[],
   createUser: vi.fn(),
-  listUsers: vi.fn(),
+  getUserByEmail: vi.fn(),
 }));
 
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { createUser: h.createUser, getUserByEmail: h.getUserByEmail },
+}));
 vi.mock("@/lib/audit", () => ({
   audit: (linha: Record<string, unknown>) => {
     h.auditadas.push(linha);
@@ -35,7 +38,6 @@ vi.mock("@/lib/audit", () => ({
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => ({
-    auth: { admin: { createUser: h.createUser, listUsers: h.listUsers } },
     from: (tabela: string) => {
       // Filtros POR CONSULTA: as duas leituras de `user_organizations` têm
       // propósitos diferentes (o admin da org no replay; o vínculo da conta
@@ -103,8 +105,9 @@ const ENTRADA = {
 /** O marcador que o provisionamento grava na conta que ele mesmo cria. */
 const MARCADOR = { integration: "clinicfx", external_id: "clinica-42" };
 const EMAIL_JA_EXISTE = {
-  data: { user: null },
-  error: { code: "email_exists", status: 422, message: "email exists" },
+  user: null,
+  error: "email_exists" as const,
+  message: "E-mail já cadastrado",
 };
 
 beforeEach(() => {
@@ -114,16 +117,14 @@ beforeEach(() => {
   h.erroDoInsertDaOrg = null;
   h.membro = null;
   h.vinculoDaConta = null;
-  // Default do replay: estado ÍNTEGRO (o dono já é admin vivo da org). Assim,
-  // todo teste de replay que não diz o contrário exercita o caminho normal.
   h.vinculoDoDonoNaOrg = { organization_id: "org-1", role: "admin" };
   h.erroDoVinculo = null;
   h.erroDoInsertDoVinculo = null;
   h.filtrosDoMembro = [];
   h.auditadas = [];
   h.inseridas = [];
-  h.createUser.mockResolvedValue({ data: { user: { id: "user-novo" } }, error: null });
-  h.listUsers.mockResolvedValue({ data: { users: [] }, error: null });
+  h.createUser.mockResolvedValue({ user: { id: "user-novo" }, error: null });
+  h.getUserByEmail.mockResolvedValue(null);
 });
 
 describe("o reencontro exige o marcador", () => {
@@ -201,93 +202,57 @@ describe("o que a revisão de segurança pediu", () => {
 });
 
 describe("o dono", () => {
-  it("e-mail novo: cria a conta, sem varrer a lista", async () => {
+  it("e-mail novo: cria a conta, sem buscar por e-mail", async () => {
     const r = await provisionExternalTenant(ENTRADA);
     expect(r.ownerId).toBe("user-novo");
     expect(h.createUser).toHaveBeenCalledWith(expect.objectContaining({ email: "dona@clinica.test" }));
-    expect(h.listUsers).not.toHaveBeenCalled();
+    expect(h.getUserByEmail).not.toHaveBeenCalled();
   });
 
-  // ⚠️ CONTROLE NEGATIVO do conserto do retry (abaixo). Sem ele, "a repetição
-  // reaproveita a conta órfã" pode ter virado "aceita qualquer e-mail que já
-  // existe" — que é exatamente a recusa do item 8 desfeita.
   it("e-mail de PESSOA REAL que já tem conta é RECUSADO, e nada é criado (decisão do dono, 19/09)", async () => {
-    // Reaproveitar fazia de uma pessoa que já usa a instalação admin de uma
-    // empresa nova, sem aceite, com o nome escolhido por um sistema de fora.
     h.createUser.mockResolvedValue(EMAIL_JA_EXISTE);
-    // A conta existe no diretório e é de gente: nenhum marcador de
-    // provisionamento em `app_metadata`.
-    h.listUsers.mockResolvedValue({
-      data: { users: [{ id: "pessoa-1", email: "dona@clinica.test", app_metadata: {} }] },
-      error: null,
+    h.getUserByEmail.mockResolvedValue({
+      id: "pessoa-1",
+      email: "dona@clinica.test",
+      app_metadata: {},
     });
 
-    await expect(provisionExternalTenant(ENTRADA)).rejects.toBeInstanceOf(EmailJaTemContaError);
-    expect(h.inseridas).toEqual([]);
-  });
-
-  it("a forma antiga do GoTrue (422 'already registered') também é recusa", async () => {
-    h.createUser.mockResolvedValue({
-      data: { user: null },
-      error: { status: 422, message: "A user with this email address has already been registered" },
-    });
     await expect(provisionExternalTenant(ENTRADA)).rejects.toBeInstanceOf(EmailJaTemContaError);
     expect(h.inseridas).toEqual([]);
   });
 
   it("erro que não é 'e-mail já existe' não vira recusa: falha", async () => {
     h.createUser.mockResolvedValue({
-      data: { user: null },
-      error: { code: "unexpected_failure", status: 500, message: "boom" },
+      user: null,
+      error: "unknown",
+      message: "boom",
     });
     await expect(provisionExternalTenant(ENTRADA)).rejects.toThrow(/criar dono falhou/);
-    expect(h.listUsers).not.toHaveBeenCalled();
+    expect(h.getUserByEmail).not.toHaveBeenCalled();
   });
 
-  it("a conta criada leva o marcador em app_metadata, que é a prova do retry", async () => {
+  it("a conta criada leva o marcador em appMetadata, que é a prova do retry", async () => {
     await provisionExternalTenant(ENTRADA);
     expect(h.createUser).toHaveBeenCalledWith(
-      expect.objectContaining({ app_metadata: { provisioning: MARCADOR } }),
+      expect.objectContaining({ appMetadata: { provisioning: MARCADOR } }),
     );
   });
 });
 
-/**
- * BLOQUEADOR 1: falha transitória entre a conta e a organização.
- *
- * A conta do dono nasce ANTES da organização e as duas escritas não são uma
- * transação. INSERT da organização morrendo com qualquer coisa que não seja
- * `23505` devolve 500 com a conta já criada — e a repetição do parceiro, que é
- * o caminho normal depois de um 500, batia em 409 `owner_email_ja_tem_conta`
- * para sempre, mandando "convide a pessoa pela tela da empresa" sobre uma
- * empresa que não existe.
- */
 describe("a repetição depois de uma falha transitória PROVISIONA", () => {
   it("timeout do pooler no INSERT da organização → retry provisiona a mesma conta", async () => {
-    // --- 1ª chamada: a conta nasce, a organização morre no pooler.
     h.erroDoInsertDaOrg = { code: "57014", message: "canceling statement due to statement timeout" };
     await expect(provisionExternalTenant(ENTRADA)).rejects.toThrow(/org insert failed/);
-    const contaCriada = h.createUser.mock.calls[0]![0] as { app_metadata: unknown };
-    expect(contaCriada.app_metadata).toEqual({ provisioning: MARCADOR });
+    const contaCriada = h.createUser.mock.calls[0]![0] as { appMetadata: unknown };
+    expect(contaCriada.appMetadata).toEqual({ provisioning: MARCADOR });
 
-    // --- 2ª chamada (retry do parceiro): o GoTrue recusa o e-mail, porque a
-    // conta da 1ª chamada ficou lá. Ela está no diretório, com o marcador
-    // DESTE provisionamento e sem vínculo nenhum.
     h.erroDoInsertDaOrg = null;
     h.inseridas = [];
     h.createUser.mockResolvedValue(EMAIL_JA_EXISTE);
-    h.listUsers.mockResolvedValue({
-      data: {
-        users: [
-          { id: "outra-pessoa", email: "alguem@outra.test", app_metadata: {} },
-          {
-            id: "user-orfao",
-            email: "dona@clinica.test",
-            app_metadata: { provisioning: MARCADOR },
-          },
-        ],
-      },
-      error: null,
+    h.getUserByEmail.mockResolvedValue({
+      id: "user-orfao",
+      email: "dona@clinica.test",
+      app_metadata: { provisioning: MARCADOR },
     });
     h.vinculoDaConta = null;
 
@@ -303,17 +268,10 @@ describe("a repetição depois de uma falha transitória PROVISIONA", () => {
 
   it("marcador de OUTRO provisionamento não é órfã desta: recusa", async () => {
     h.createUser.mockResolvedValue(EMAIL_JA_EXISTE);
-    h.listUsers.mockResolvedValue({
-      data: {
-        users: [
-          {
-            id: "user-de-outra",
-            email: "dona@clinica.test",
-            app_metadata: { provisioning: { integration: "clinicfx", external_id: "outra" } },
-          },
-        ],
-      },
-      error: null,
+    h.getUserByEmail.mockResolvedValue({
+      id: "user-de-outra",
+      email: "dona@clinica.test",
+      app_metadata: { provisioning: { integration: "clinicfx", external_id: "outra" } },
     });
     await expect(provisionExternalTenant(ENTRADA)).rejects.toBeInstanceOf(EmailJaTemContaError);
     expect(h.inseridas).toEqual([]);
@@ -321,9 +279,10 @@ describe("a repetição depois de uma falha transitória PROVISIONA", () => {
 
   it("conta com marcador MAS com vínculo vivo não é órfã: recusa", async () => {
     h.createUser.mockResolvedValue(EMAIL_JA_EXISTE);
-    h.listUsers.mockResolvedValue({
-      data: { users: [{ id: "user-com-org", email: "dona@clinica.test", app_metadata: { provisioning: MARCADOR } }] },
-      error: null,
+    h.getUserByEmail.mockResolvedValue({
+      id: "user-com-org",
+      email: "dona@clinica.test",
+      app_metadata: { provisioning: MARCADOR },
     });
     h.vinculoDaConta = { organization_id: "org-de-alguem" };
 
@@ -331,20 +290,21 @@ describe("a repetição depois de uma falha transitória PROVISIONA", () => {
     expect(h.inseridas).toEqual([]);
   });
 
-  it("erro na varredura do diretório NÃO vira recusa terminal de 409", async () => {
+  it("erro na busca por e-mail NÃO vira recusa terminal de 409", async () => {
     h.createUser.mockResolvedValue(EMAIL_JA_EXISTE);
-    h.listUsers.mockResolvedValue({ data: { users: [] }, error: { message: "GoTrue 504" } });
+    h.getUserByEmail.mockRejectedValue(new Error("Postgres timeout"));
 
     const erro = await provisionExternalTenant(ENTRADA).catch((e: unknown) => e);
     expect(erro).not.toBeInstanceOf(EmailJaTemContaError);
-    expect(erro).toMatchObject({ message: expect.stringMatching(/busca da conta do dono falhou/) });
+    expect(erro).toMatchObject({ message: expect.stringMatching(/Postgres timeout/) });
   });
 
   it("erro na busca do vínculo NÃO vira recusa terminal de 409", async () => {
     h.createUser.mockResolvedValue(EMAIL_JA_EXISTE);
-    h.listUsers.mockResolvedValue({
-      data: { users: [{ id: "user-orfao", email: "dona@clinica.test", app_metadata: { provisioning: MARCADOR } }] },
-      error: null,
+    h.getUserByEmail.mockResolvedValue({
+      id: "user-orfao",
+      email: "dona@clinica.test",
+      app_metadata: { provisioning: MARCADOR },
     });
     h.erroDoVinculo = { message: "PostgREST fora" };
 

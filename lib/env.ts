@@ -193,6 +193,17 @@ const schema = z.object({
   // Postgres direto (Railway / Supabase) — pool compartilhado do agent-engine e auth próprio.
   DATABASE_URL: z.string().optional().default(""),
   SUPABASE_DB_URL: required("SUPABASE_DB_URL"),
+  /**
+   * Endereço interno do PostgREST standalone (ex.: http://postgrest.railway.internal:3000).
+   * Opcional na transição: vazia, os clients de servidor usam `SUPABASE_SERVER_URL`
+   * ou `NEXT_PUBLIC_SUPABASE_URL` como fallback seguro.
+   *
+   * `z.string()` cru (nunca `.url()` nem `required()`), pela mesma doutrina de
+   * `SUPABASE_SERVER_URL`: `lib/env.ts` lança na importação do módulo. Quem
+   * normaliza e recusa valor inválido sem derrubar o app é `urlDoPostgrestNoServidor`,
+   * em `lib/supabase/url-do-servidor.ts`.
+   */
+  POSTGREST_URL: z.string().optional().default(""),
   // Segredo HS256 do módulo de autenticação próprio (mín. 32 chars).
   AUTH_JWT_SECRET: isProd
     ? z.string().min(32, "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção")

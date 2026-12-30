@@ -7,6 +7,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { marcaDaSaida } from "@/lib/branding/saida";
 import type { TextoDoAviso } from "@/lib/cobranca/avisos";
 import { sendEmail } from "@/lib/email/roteador";
@@ -24,12 +25,20 @@ const base = () => (env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "");
  * DECIDE um dado (o e-mail gravado no provedor) tem de lançar, senão a falha
  * vira "esse admin não existe" e o próximo da fila ocupa o lugar dele.
  */
-async function emailsDe(admin: SupabaseClient, ids: readonly string[], estrito = false): Promise<string[]> {
+async function emailsDe(_admin: SupabaseClient, ids: readonly string[], estrito = false): Promise<string[]> {
   const lidos = await Promise.all(
     ids.map(async (id) => {
-      const { data, error } = await admin.auth.admin.getUserById(id);
-      if (error && estrito) throw new Error(`e-mail de admin ilegível (${error.code ?? error.status ?? "sem_codigo"})`);
-      return data.user?.email ?? null;
+      try {
+        const user = await adminAuth.getUserById(id);
+        return user?.email || null;
+      } catch (err) {
+        if (estrito) {
+          throw new Error(
+            `e-mail de admin ilegível (${err instanceof Error ? err.message : "sem_codigo"})`,
+          );
+        }
+        return null;
+      }
     }),
   );
   return [...new Set(lidos.filter((e): e is string => typeof e === "string" && e.includes("@")))];

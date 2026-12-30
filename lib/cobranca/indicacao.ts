@@ -28,6 +28,7 @@
  * Sem efeito colateral em quem não usa: sem código no cadastro, nada acontece.
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { adminAuth } from "@/lib/auth/engine/admin";
 
 import { PERCENTUAL_PADRAO_BPS } from "@/lib/cobranca/faixa-da-comissao";
 import { ehOperante, STATUS_OPERANTE } from "@/lib/organizacao/operante";
@@ -323,14 +324,11 @@ function assinaturaDaCrua(crua: LinhaCrua): AssinaturaIndicada | null {
  * painel admin chama de "Dono"). O e-mail mora no GoTrue, não na tabela:
  * leitura que falha vira `null` e a tela mostra "—" em vez de inventar nome.
  */
-async function emailDoDono(admin: SupabaseClient, userId: string | null | undefined): Promise<string | null> {
+async function emailDoDono(_admin: SupabaseClient, userId: string | null | undefined): Promise<string | null> {
   if (!userId) return null;
-  const auth = admin.auth as typeof admin.auth | undefined;
-  const adminAuth = auth?.admin;
-  if (!adminAuth || typeof adminAuth.getUserById !== "function") return null;
   try {
-    const { data } = await adminAuth.getUserById(userId);
-    return data?.user?.email ?? null;
+    const user = await adminAuth.getUserById(userId);
+    return user?.email || null;
   } catch {
     return null;
   }

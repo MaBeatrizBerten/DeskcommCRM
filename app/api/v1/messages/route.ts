@@ -33,6 +33,7 @@ import {
   type SendMessageInput,
   type SendMessagePorTelefoneInput,
 } from "@/lib/schemas";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Message } from "@/lib/types/messaging";
 
@@ -348,7 +349,7 @@ export async function POST(req: NextRequest): Promise<Response> {
           ? (actor.api_token_id ?? actor.id)
           : null;
     const [usuario, linhaDoToken] = await Promise.all([
-      supabase.auth.admin.getUserById(entrada.on_behalf_of_user_id).catch(() => null),
+      adminAuth.getUserById(entrada.on_behalf_of_user_id).catch(() => null),
       // O builder do PostgREST é thenable, mas o TIPO dele não declara
       // `.catch` — o envolvimento tem de ser por fora. E é enfeite: se a
       // leitura falhar, a autoria continua gravada na coluna, e o balão cai
@@ -367,7 +368,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     ]);
     onBehalf = {
       userId: entrada.on_behalf_of_user_id,
-      userName: (usuario?.data.user?.user_metadata?.full_name as string | undefined) ?? null,
+      userName: (usuario?.user_metadata?.full_name as string | undefined) ?? null,
       tokenName: (linhaDoToken?.data as { name?: string } | null)?.name ?? null,
     };
   }

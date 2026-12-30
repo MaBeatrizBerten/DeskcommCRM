@@ -18,6 +18,14 @@
  *      silêncio é o defeito que a issue pede para não existir.
  */
 import { describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: {
+    getUserById: async (id: string) => ({
+      id,
+      user_metadata: { full_name: `Pessoa ${id.slice(0, 4)}` },
+    }),
+  },
+}));
 
 import type { ActionCtx } from "@/lib/automation/types";
 import { getAction } from "@/lib/automation/actions";
@@ -132,13 +140,6 @@ function bancoFalso(estado: EstadoDoBanco = {}) {
       }
       throw new Error(`a ação não deveria consultar ${tabela}`);
     }),
-    auth: {
-      admin: {
-        getUserById: async (id: string) => ({
-          data: { user: { id, user_metadata: { full_name: `Pessoa ${id.slice(0, 4)}` } } },
-        }),
-      },
-    },
   };
 
   return { admin, rpcs, atualizacoes, consultasDeMembro };

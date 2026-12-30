@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { argumentos, bancoFalso, filtros, valorDoFiltro, type Cadeia, type Resposta } from "@/tests/helpers/banco-falso-da-cobranca";
 
-const h = vi.hoisted(() => ({ enviar: vi.fn(), aviso: vi.fn() }));
+const h = vi.hoisted(() => ({ enviar: vi.fn(), aviso: vi.fn(), getUserById: vi.fn() }));
+vi.mock("@/lib/auth/engine/admin", () => ({ adminAuth: { getUserById: h.getUserById } }));
 vi.mock("@/lib/email/roteador", () => ({ sendEmail: h.enviar }));
 vi.mock("@/lib/branding/saida", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/branding/saida")>()),
@@ -21,16 +22,11 @@ const FALHA_DO_AUTH = { data: { user: null }, error: { name: "AuthRetryableFetch
 
 function montar(responder: (c: Cadeia) => Resposta, { authFalhaPara = [] as string[] } = {}) {
   const banco = bancoFalso(responder);
-  const admin = {
-    ...banco.cliente,
-    auth: {
-      admin: {
-        getUserById: async (id: string) =>
-          authFalhaPara.includes(id) ? FALHA_DO_AUTH : { data: { user: { email: `${id}@exemplo.com` } }, error: null },
-      },
-    },
-  };
-  return { admin: admin as never, banco };
+  h.getUserById.mockReset().mockImplementation(async (id: string) => {
+    if (authFalhaPara.includes(id)) throw new Error("AuthRetryableFetchError 503");
+    return { id, email: `${id}@exemplo.com` };
+  });
+  return { admin: banco.cliente as never, banco };
 }
 
 beforeEach(() => {
@@ -160,7 +156,7 @@ describe("emailDoAdminDaEmpresa (o e-mail do cliente quando o dono gera o link)"
     const { admin } = montar((c) => ({ data: c.tabela === "platform_admins" ? [] : [{ user_id: "ana" }, { user_id: "bia" }] }), {
       authFalhaPara: ["ana"],
     });
-    await expect(emailDoAdminDaEmpresa(admin, ORG)).rejects.toThrow("e-mail de admin ilegível (503)");
+    await expect(emailDoAdminDaEmpresa(admin, ORG)).rejects.toThrow("e-mail de admin ilegível (AuthRetryableFetchError 503)");
   });
 
   it("⭐ o Auth falhou na leitura do único admin: lança (500), nunca null (409 'sem admin com e-mail' falso)", async () => {

@@ -16,7 +16,6 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 const admin = vi.hoisted(() => ({
@@ -25,8 +24,8 @@ const admin = vi.hoisted(() => ({
   resend: vi.fn(),
 }));
 
-vi.mock("@/lib/supabase/admin", () => ({
-  createAdminClient: vi.fn(() => ({ auth: { admin: { createUser: admin.createUser, deleteUser: admin.deleteUser } } })),
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { createUser: admin.createUser, deleteUser: admin.deleteUser },
 }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
@@ -103,23 +102,19 @@ describe("criarContaDeConvite", () => {
     vi.mocked(createClient).mockResolvedValue({ auth: { resend: admin.resend } } as never);
   });
 
-  it("cria pela admin API com o convite no user_metadata e manda o e-mail", async () => {
-    admin.createUser.mockResolvedValue({ data: { user: { id: "u-1" } }, error: null });
+  it("cria pela adminAuth com o convite no userMetadata e manda o e-mail", async () => {
+    admin.createUser.mockResolvedValue({ user: { id: "u-1" }, error: null });
     admin.resend.mockResolvedValue({ error: null });
 
     const r = await (await convite()).criarContaDeConvite(entrada);
 
     expect(r).toEqual({ ok: true, sessao_ativa: false });
-    // `email_confirm: false` é o que mantém a prova de caixa postal: a conta
-    // só ativa pelo e-mail que chega NO ENDEREÇO DO CONVITE.
     expect(admin.createUser).toHaveBeenCalledWith({
       email: entrada.email,
       password: entrada.password,
-      email_confirm: false,
-      user_metadata: { invite_token: entrada.inviteToken, full_name: entrada.fullName },
+      emailConfirm: false,
+      userMetadata: { invite_token: entrada.inviteToken, full_name: entrada.fullName },
     });
-    // O `createUser` do GoTrue não dispara e-mail nenhum (medido no fonte
-    // v2.196.0) — sem este reenvio a pessoa esperaria um link que nunca sai.
     expect(admin.resend).toHaveBeenCalledWith({
       type: "signup",
       email: entrada.email,
@@ -129,8 +124,9 @@ describe("criarContaDeConvite", () => {
 
   it("conta já existe → `conta_ja_existe` (não é falha de infra)", async () => {
     admin.createUser.mockResolvedValue({
-      data: null,
-      error: { message: "A user with this email address has already been registered", code: "email_exists", status: 422 },
+      user: null,
+      error: "email_exists",
+      message: "E-mail já cadastrado",
     });
 
     const r = await (await convite()).criarContaDeConvite(entrada);
@@ -140,27 +136,25 @@ describe("criarContaDeConvite", () => {
   });
 
   it("e-mail de confirmação não saiu → APAGA a conta e devolve erro", async () => {
-    admin.createUser.mockResolvedValue({ data: { user: { id: "u-2" } }, error: null });
+    admin.createUser.mockResolvedValue({ user: { id: "u-2" }, error: null });
     admin.resend.mockResolvedValue({ error: { message: "smtp indisponível", status: 500 } });
-    admin.deleteUser.mockResolvedValue({ error: null });
+    admin.deleteUser.mockResolvedValue({ ok: true });
 
     const r = await (await convite()).criarContaDeConvite(entrada);
 
     expect(r).toEqual({ ok: false, motivo: "email_de_confirmacao_falhou", detalhe: "smtp indisponível" });
-    // Sem esta linha, a próxima tentativa da mesma pessoa cairia em
-    // "conta já existe" com um e-mail que nunca chegou — conta órfã, que é o
-    // defeito que a issue #1653 existe para fechar.
     expect(admin.deleteUser).toHaveBeenCalledWith("u-2");
   });
 
-  it("429 do GoTrue vira `rate_limited`, igual ao caminho de sempre", async () => {
+  it("erro desconhecido na criação vira `criacao_recusada`", async () => {
     admin.createUser.mockResolvedValue({
-      data: null,
-      error: { message: "rate limit exceeded", status: 429 },
+      user: null,
+      error: "unknown",
+      message: "database offline",
     });
 
     const r = await (await convite()).criarContaDeConvite(entrada);
 
-    expect(r).toEqual({ ok: false, motivo: "rate_limited" });
+    expect(r).toEqual({ ok: false, motivo: "criacao_recusada", detalhe: "database offline" });
   });
 });

@@ -32,6 +32,7 @@ import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { estaPresente } from "@/lib/atendimento/presenca";
 import { isServiceRoleConfigured } from "@/lib/audit";
 import { carregarRosterDeAtendimento } from "@/lib/escalacao/atendentes";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export const dynamic = "force-dynamic";
@@ -172,12 +173,11 @@ export async function GET(req: NextRequest): Promise<Response> {
   const names = new Map<string, { name: string | null; email: string | null }>();
   await Promise.all(
     roster.map(async ({ userId }) => {
-      const { data: userRes } = await admin.auth.admin.getUserById(userId);
-      const u = userRes?.user;
+      const u = await adminAuth.getUserById(userId);
       names.set(userId, {
         name: (u?.user_metadata?.full_name as string | undefined) ?? null,
         // E-mail de login só para a sessão: a lista que o token recebe não o leva.
-        email: authz.via === "session" ? (u?.email ?? null) : null,
+        email: authz.via === "session" ? (u?.email || null) : null,
       });
     }),
   );

@@ -6,11 +6,15 @@
  */
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { readAuthTokensFromCookies } from "@/lib/auth/engine/cookies";
 import { cookieSecure } from "@/lib/supabase/cookie-secure";
 import { cookies } from "next/headers";
 import { env } from "@/lib/env";
 import { fetchDoServidor } from "@/lib/supabase/fetch-do-servidor";
-import { urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
+import {
+  urlDoPostgrestNoServidor,
+  urlDoSupabaseNoServidor,
+} from "@/lib/supabase/url-do-servidor";
 
 /**
  * Tudo o que vale para TODO cookie deste cliente, menos o `sameSite` — que é
@@ -36,6 +40,7 @@ function opcoesDeCookie(sameSite: "strict" | "lax") {
 
 async function clienteDeServidor(sameSite: "strict" | "lax") {
   const cookieStore = await cookies();
+  const { accessToken } = readAuthTokensFromCookies(cookieStore.getAll());
 
   return createServerClient(
     // #1082: a BASE fica na URL pública, porque é dela que o SDK monta os links
@@ -50,6 +55,10 @@ async function clienteDeServidor(sameSite: "strict" | "lax") {
         fetch: fetchDoServidor(
           urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL),
           env.NEXT_PUBLIC_SUPABASE_URL,
+          {
+            postgrestUrl: urlDoPostgrestNoServidor(env.POSTGREST_URL),
+            resolvePostgrestAuth: () => accessToken ?? null,
+          },
         ),
       },
       cookies: {

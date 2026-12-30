@@ -17,6 +17,9 @@ const h = vi.hoisted(() => ({
 vi.mock("@/lib/impersonate/support", () => ({ requireSupportWrite: vi.fn(async () => null) }));
 vi.mock("@/lib/auth/require-role", () => ({ requireRole: h.role }));
 vi.mock("@/lib/audit", () => ({ isServiceRoleConfigured: () => true, audit: vi.fn() }));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: vi.fn(async (id: string) => ({ id, email: `${id}@x.test` })) },
+}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.admin }));
 vi.mock("@/lib/team/convites", () => ({ emitirConvite: h.emitir }));
 vi.mock("@/lib/auth/issue-invite", () => ({ issueInvite: vi.fn() }));
@@ -43,9 +46,6 @@ function adminCom(o: {
         ? { data: null, error: { code: "42883", message: "function does not exist" } }
         : { data: o.limite, error: null },
     ),
-    auth: {
-      admin: { getUserById: vi.fn(async (id: string) => ({ data: { user: { email: `${id}@x.test` } } })) },
-    },
   };
 }
 

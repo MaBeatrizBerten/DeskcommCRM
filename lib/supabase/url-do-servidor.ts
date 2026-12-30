@@ -96,6 +96,23 @@ export function urlDoSupabaseNoServidor(configurada: string | undefined, publica
   return crua.replace(/\/+$/, "");
 }
 
+/**
+ * URL interna do PostgREST standalone (`POSTGREST_URL`).
+ * Vazia ou inválida devolve `""` (fallback seguro para Supabase na transição),
+ * sem lançar no import e avisando uma única vez por processo sem expor o valor.
+ */
+export function urlDoPostgrestNoServidor(configurada: string | undefined): string {
+  const crua = (configurada ?? "").trim();
+  if (!crua) return "";
+
+  if (!E_HTTPS.test(crua) && !E_HTTP.test(crua)) {
+    avisarUrlRecusada("POSTGREST_URL", crua);
+    return "";
+  }
+
+  return crua.replace(/\/+$/, "");
+}
+
 /** Só para os testes: o aviso é único por variável, e cada caso precisa de um. */
 export function __resetAvisoDaUrlDoServidor(): void {
   avisoDaUrlInvalida.clear();

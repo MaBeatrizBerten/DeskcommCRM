@@ -29,6 +29,15 @@ const ORG_ID = "11111111-1111-4111-8111-111111111111";
 const CONVERSATION_ID = "44444444-4444-4444-8444-444444444444";
 const SESSION_ID = "22222222-2222-4222-8222-222222222222";
 
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: {
+    getUserById: async () => ({
+      id: "u-on-behalf",
+      email: "fulano@example.com",
+      user_metadata: { full_name: "Fulano da Silva" },
+    }),
+  },
+}));
 const mockedAuth = vi.mocked(resolveAuthDual);
 const mockedTeto = vi.mocked(checkRateLimit);
 const mockedSegurar = vi.mocked(segurarEnvioPorToken);
@@ -113,14 +122,6 @@ function bancoFalso() {
     tabelas,
     supabase: {
       from,
-      auth: {
-        admin: {
-          getUserById: async () => ({
-            data: { user: { user_metadata: { full_name: "Fulano da Silva" } } },
-            error: null,
-          }),
-        },
-      },
     },
   };
 }

@@ -17,6 +17,7 @@
  * `ctx.organizationId` e filtra `organization_id` em toda query. Está escrito lá
  * dentro, e é o que separa esta chamada de um vazamento entre organizações.
  */
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { z } from "zod";
 import { AMIGO_CONTEXT_REQUIRED } from "@/lib/amigo/agenda";
 
@@ -822,9 +823,12 @@ async function convidadoEhDaEquipe(ctx: McpContext, email: string): Promise<bool
   // crescer, troque por uma função que cruze `auth.users` no banco.
   const emails = await Promise.all(
     ((data ?? []) as Array<{ user_id: string }>).map(async (m) => {
-      const r = await ctx.supabase.auth.admin.getUserById(m.user_id);
-      if (r.error) throw new ApiError(500, "internal_error", undefined, ctx.requestId, falhaInterna(ctx, "crm_book_appointment.convidado", r.error));
-      return r.data.user?.email?.trim().toLowerCase();
+      try {
+        const user = await adminAuth.getUserById(m.user_id);
+        return user?.email?.trim().toLowerCase();
+      } catch (err) {
+        throw new ApiError(500, "internal_error", undefined, ctx.requestId, falhaInterna(ctx, "crm_book_appointment.convidado", err));
+      }
     }),
   );
   return emails.includes(alvo);

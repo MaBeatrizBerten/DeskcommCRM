@@ -6,24 +6,23 @@ import "@/lib/automation/actions/assign-owner";
 import { sufixoDoMembro } from "@/lib/users/rotulo-do-atendente";
 
 const PESSOA = "11111111-1111-4111-8111-111111111111";
+const getUserById = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById },
+}));
 
 /**
- * O admin que a ação recebe. Só `rpc` e `auth.admin.getUserById` existem: o modo
+ * O admin que a ação recebe. Só `rpc` existe: o modo
  * rodízio não pode tocar `from(...)` — escolher, registrar e gravar o dono é da
  * função SQL, numa transação só (#2041). Se a ação voltar a gravar o dono por
  * conta própria, `from` não existe e o teste quebra.
  */
 function adminFalso(rpc: { data: unknown; error: { message: string } | null }, nome: string | null = "Ana") {
+  getUserById.mockReset().mockResolvedValue(
+    nome ? { id: PESSOA, user_metadata: { full_name: nome } } : { id: PESSOA, user_metadata: {} },
+  );
   return {
     rpc: vi.fn().mockResolvedValue(rpc),
-    auth: {
-      admin: {
-        getUserById: vi.fn().mockResolvedValue({
-          data: { user: nome ? { user_metadata: { full_name: nome } } : { user_metadata: {} } },
-          error: null,
-        }),
-      },
-    },
   };
 }
 
@@ -98,7 +97,7 @@ describe("assign_owner em rodízio", () => {
     const admin = adminFalso({ data: null, error: { message: "connection reset" } });
     const r = await getAction("assign_owner")!.execute(ctx(admin), RODIZIO);
     expect(r).toEqual({ type: "assign_owner", status: "failed", error: "connection reset" });
-    expect(admin.auth.admin.getUserById).not.toHaveBeenCalled();
+    expect(getUserById).not.toHaveBeenCalled();
   });
 
   it("sem lead no contexto não chama a função", async () => {

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -8,16 +9,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * GET /api/v1/admin/platform-admins — leitura da tabela que decide quem manda
  * na instalação inteira.
  *
- * A rota resolve e-mail pelo GoTrue. O SDK devolve AuthRetryableFetchError SEM
- * lançar em 504/500/socket fechado; tratar qualquer erro como "usuário não
- * existe" publicava uma lista de admins sem e-mail nenhum como se fosse o
- * estado real. Só 404/user_not_found é ausência de verdade (grant órfão).
+ * A rota resolve e-mail via adminAuth. Qualquer falha do banco vira 503
+ * explícito em vez de publicar lista de admins sem e-mail nenhum.
  */
 
 vi.mock("@/lib/auth/requirePlatformAdmin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/requirePlatformAdmin")>()),
   requirePlatformAdmin: vi.fn(),
 }));
+vi.mock("@/lib/auth/engine/admin", () => ({ adminAuth: { getUserById: vi.fn() } }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 
@@ -48,20 +48,21 @@ interface Cfg {
 }
 
 function makeAdminStub(cfg: Cfg) {
-  const getUserById = vi.fn(async (uid: string) => {
+  const getUserById = vi.mocked(adminAuth.getUserById);
+  getUserById.mockReset().mockImplementation(async (uid: string) => {
     const entry = cfg.auth?.[uid];
-    if (!entry) {
-      return {
-        data: { user: null },
-        error: { message: "User not found", status: 404, code: "user_not_found" },
-      };
-    }
-    if ("error" in entry) {
-      return { data: { user: null }, error: entry.error };
-    }
+    if (!entry) return null;
+    if ("error" in entry) throw new Error(entry.error.message);
     return {
-      data: { user: { id: uid, email: entry.email, user_metadata: { full_name: "Fulano" } } },
-      error: null,
+      id: uid,
+      email: entry.email,
+      email_confirmed_at: null,
+      user_metadata: { full_name: "Fulano" },
+      app_metadata: {},
+      last_sign_in_at: null,
+      banned_until: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
     };
   });
 
@@ -83,7 +84,6 @@ function makeAdminStub(cfg: Cfg) {
         if (table !== "platform_admins") throw new Error(`unexpected table ${table}`);
         return builder;
       },
-      auth: { admin: { getUserById } },
     },
     getUserById,
   };

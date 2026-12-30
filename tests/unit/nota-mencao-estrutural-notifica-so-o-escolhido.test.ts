@@ -91,7 +91,16 @@ function clientFalso() {
   };
 }
 
-/** O admin: membership da org, auth por id e o `rpc` que é o que se mede. */
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: {
+    getUserById: async (id: string) => {
+      idasAoAuth.push(id);
+      const u = MEMBROS[id];
+      return { id, email: u?.email ?? "", user_metadata: { full_name: u?.full_name ?? null } };
+    },
+  },
+}));
+/** O admin: membership da org e o `rpc` que é o que se mede. */
 function adminFalso() {
   return {
     from(tabela: string) {
@@ -104,19 +113,6 @@ function adminFalso() {
         is: async () => ({ data: Object.keys(MEMBROS).map((user_id) => ({ user_id })), error: null }),
       };
       return cadeia;
-    },
-    auth: {
-      admin: {
-        getUserById: async (id: string) => {
-          idasAoAuth.push(id);
-          const u = MEMBROS[id];
-          return {
-            data: {
-              user: { id, email: u?.email ?? null, user_metadata: { full_name: u?.full_name ?? null } },
-            },
-          };
-        },
-      },
     },
     rpc: async (nome: string, args: Record<string, unknown>) => {
       emissões.push({ nome, args });

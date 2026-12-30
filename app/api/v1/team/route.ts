@@ -13,7 +13,7 @@ import type { NextRequest } from "next/server";
 import { ok, fail } from "@/lib/api/wrappers";
 import { requireRole } from "@/lib/auth/require-role";
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { isServiceRoleConfigured } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
@@ -71,18 +71,16 @@ export async function GET(_req: NextRequest): Promise<Response> {
     return ok(degraded, { requestId });
   }
 
-  const admin = createAdminClient();
   // Enriquecer todos os membros ao mesmo tempo sobrecarrega o Auth em equipes
   // grandes. Limite a concorrência sem descartar entradas da lista.
   const enriched: MemberDto[] = [];
   for (let inicio = 0; inicio < members.length; inicio += 20) {
     const lote = await Promise.all(
       members.slice(inicio, inicio + 20).map(async (m) => {
-        const { data: userRes } = await admin.auth.admin.getUserById(m.user_id);
-        const u = userRes?.user;
+        const u = await adminAuth.getUserById(m.user_id);
         return {
           ...m,
-          email: u?.email ?? null,
+          email: u?.email || null,
           full_name: (u?.user_metadata?.full_name as string | undefined) ?? null,
           last_sign_in_at: u?.last_sign_in_at ?? null,
         };

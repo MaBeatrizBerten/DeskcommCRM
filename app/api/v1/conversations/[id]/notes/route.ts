@@ -21,6 +21,7 @@ import {
 } from "@/lib/notifications/mentions";
 import { isMediaPathOwnedBy } from "@/lib/messaging/media/upload-validation";
 import { createNoteSchema } from "@/lib/schemas/notes";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 
@@ -212,8 +213,7 @@ async function emitirMencoesDaNota(input: {
         return;
       }
       if (textuais.length === 0) return;
-      const { data: userRes } = await admin.auth.admin.getUserById(userId);
-      const u = userRes?.user;
+      const u = await adminAuth.getUserById(userId);
       if (!u?.email) return;
       const fullName =
         (typeof u.user_metadata?.full_name === "string" ? u.user_metadata.full_name : null) ?? null;

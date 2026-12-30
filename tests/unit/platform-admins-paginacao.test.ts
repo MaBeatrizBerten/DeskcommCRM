@@ -6,6 +6,9 @@ vi.mock("@/lib/auth/requirePlatformAdmin", () => ({
   requirePlatformAdmin: mocks.requireAdmin,
   falhaDaEscritaDePlatformAdmin: vi.fn(),
 }));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: async (id: string) => ({ id, email: "", user_metadata: {} }) },
+}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdmin }));
 vi.mock("@/lib/audit", () => ({ audit: mocks.audit }));
 
@@ -33,9 +36,6 @@ describe("lista de administradores da plataforma", () => {
     mocks.requireAdmin.mockResolvedValue({ user: { id: "admin" } });
     mocks.createAdmin.mockReturnValue({
       from: () => ({ select: () => query }),
-      auth: {
-        admin: { getUserById: async (id: string) => ({ data: { user: { id } }, error: null }) },
-      },
     });
     mocks.audit.mockResolvedValue(undefined);
     const response = await GET(new NextRequest("http://localhost/api/v1/admin/platform-admins"));

@@ -29,6 +29,8 @@ type EventoDeAudit = {
 };
 
 const h = vi.hoisted(() => ({
+  createUser: vi.fn(),
+  deleteUser: vi.fn(),
   role: vi.fn(),
   audit: vi.fn(async (_e: EventoDeAudit) => undefined),
   admin: null as unknown,
@@ -47,6 +49,9 @@ vi.mock("@/lib/auth/require-role", () => ({ requireRole: h.role }));
 vi.mock("@/lib/audit", () => ({
   isServiceRoleConfigured: () => true,
   audit: h.audit,
+}));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { createUser: h.createUser, deleteUser: h.deleteUser },
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => h.admin }));
 vi.mock("@/lib/email/roteador", () => ({ sendEmail: h.sendEmail }));
@@ -89,12 +94,21 @@ interface Cenario {
 
 function adminFake(o: Cenario = {}) {
   const insercao: { payload?: Record<string, unknown> } = {};
-  const createUser = vi.fn(async () =>
+  const createUser = h.createUser;
+  const deleteUser = h.deleteUser;
+  createUser.mockReset().mockImplementation(async () =>
     o.erroCria
-      ? { data: { user: null }, error: o.erroCria }
-      : { data: { user: { id: NOVO_ID, email: "novo@empresa.test" } }, error: null },
+      ? {
+          user: null,
+          error:
+            o.erroCria.code === "email_exists" || /already/i.test(o.erroCria.message)
+              ? "email_exists"
+              : "unknown",
+          message: o.erroCria.message,
+        }
+      : { user: { id: NOVO_ID, email: "novo@empresa.test" }, error: null },
   );
-  const deleteUser = vi.fn(async () => ({ data: null, error: null }));
+  deleteUser.mockReset().mockResolvedValue({ ok: true });
   const vinculo = {
     data: o.erroVinculo ? null : { id: "vinculo-1" },
     error: o.erroVinculo ?? null,
@@ -153,8 +167,8 @@ describe("POST /api/v1/team/users — criar sem convite (#3876)", () => {
     expect(admin.auth.admin.createUser).toHaveBeenCalledWith({
       email: "novo@empresa.test",
       password: expect.stringMatching(FORMA_DA_SENHA),
-      email_confirm: true,
-      user_metadata: { full_name: "Pessoa Nova" },
+      emailConfirm: true,
+      userMetadata: { full_name: "Pessoa Nova" },
     });
     const senhaCriada = (admin.auth.admin.createUser.mock.calls[0] as unknown as [{ password: string }])[0]
       .password;

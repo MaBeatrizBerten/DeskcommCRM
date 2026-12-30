@@ -44,6 +44,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createHash } from "node:crypto";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { diaLocalISO, instanteDe, partesNoFuso } from "@/lib/agenda/fuso";
 import {
   ADIAMENTO_DO_CANAL_MS,
@@ -874,8 +875,8 @@ export function createSupabaseAvisoDeAgendamentoDb(
         .eq("user_id", userId)
         .maybeSingle();
       if (!membro) return null;
-      const { data } = await admin.auth.admin.getUserById(userId);
-      const nome = data?.user?.user_metadata?.full_name;
+      const user = await adminAuth.getUserById(userId);
+      const nome = user?.user_metadata?.full_name;
       return typeof nome === "string" && nome.trim() ? nome : null;
     },
 

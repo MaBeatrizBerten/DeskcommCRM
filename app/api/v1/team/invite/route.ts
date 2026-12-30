@@ -26,6 +26,7 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { ApiError } from "@/lib/api/types";
 
 import { requireRole } from "@/lib/auth/require-role";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inviteMemberSchema, validateRequest } from "@/lib/schemas";
 
@@ -108,8 +109,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
 
     for (const m of members ?? []) {
-      const { data: u } = await admin.auth.admin.getUserById(m.user_id as string);
-      const memberEmail = u?.user?.email?.trim().toLowerCase();
+      const u = await adminAuth.getUserById(m.user_id as string);
+      const memberEmail = u?.email?.trim().toLowerCase();
       if (memberEmail) memberEmails.add(memberEmail);
     }
   }

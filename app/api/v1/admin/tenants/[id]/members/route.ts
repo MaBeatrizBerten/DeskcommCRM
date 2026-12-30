@@ -15,6 +15,7 @@ import { z } from "zod";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { falhaDaEscritaDePlatformAdmin, requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export interface MembroDoTenant {
@@ -66,14 +67,14 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
   const membros: MembroDoTenant[] = await Promise.all(
     (vinculos ?? []).map(async (v) => {
-      const { data } = await admin.auth.admin.getUserById(v.user_id as string);
+      const user = await adminAuth.getUserById(v.user_id as string);
       return {
         user_id: v.user_id as string,
-        email: data?.user?.email ?? null,
+        email: user?.email || null,
         role: v.role as string,
         accepted_at: (v.accepted_at as string | null) ?? null,
         revoked_at: (v.revoked_at as string | null) ?? null,
-        last_sign_in_at: data?.user?.last_sign_in_at ?? null,
+        last_sign_in_at: user?.last_sign_in_at ?? null,
         is_platform_admin: deAdmins.has(v.user_id as string),
         is_owner: org.created_by === v.user_id,
       };

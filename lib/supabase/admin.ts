@@ -17,14 +17,45 @@
  */
 
 import { createClient as createSupabaseClient, type SupabaseClient } from "@supabase/supabase-js";
+import { signServiceRoleJwt } from "@/lib/auth/engine/jwt";
 import { env } from "@/lib/env";
 import { fetchDoServidor } from "@/lib/supabase/fetch-do-servidor";
-import { urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
+import {
+  urlDoPostgrestNoServidor,
+  urlDoSupabaseNoServidor,
+} from "@/lib/supabase/url-do-servidor";
+
+const SERVICE_ROLE_JWT_TTL_SEC = 300;
+const SERVICE_ROLE_JWT_REFRESH_MARGIN_MS = 60_000;
 
 let _admin: SupabaseClient | null = null;
+let _cachedServiceJwt: { token: string; expiresAtMs: number; secret: string } | null = null;
+
+async function resolveAdminPostgrestJwt(postgrestAtivo: boolean): Promise<string | undefined> {
+  if (!postgrestAtivo) return undefined;
+  const secret = (env.AUTH_JWT_SECRET || process.env.AUTH_JWT_SECRET || "").trim();
+  if (secret.length < 32) return undefined;
+  const now = Date.now();
+  if (
+    _cachedServiceJwt &&
+    _cachedServiceJwt.secret === secret &&
+    now < _cachedServiceJwt.expiresAtMs - SERVICE_ROLE_JWT_REFRESH_MARGIN_MS
+  ) {
+    return _cachedServiceJwt.token;
+  }
+  const token = await signServiceRoleJwt({ ttlSec: SERVICE_ROLE_JWT_TTL_SEC, secret });
+  _cachedServiceJwt = {
+    token,
+    expiresAtMs: now + SERVICE_ROLE_JWT_TTL_SEC * 1000,
+    secret,
+  };
+  return token;
+}
 
 export function createAdminClient(): SupabaseClient {
   if (_admin) return _admin;
+
+  const postgrestUrl = urlDoPostgrestNoServidor(env.POSTGREST_URL);
 
   _admin = createSupabaseClient(
     // #1082: base na URL pública (origem dos links que este client gera) e o
@@ -42,6 +73,10 @@ export function createAdminClient(): SupabaseClient {
         fetch: fetchDoServidor(
           urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL),
           env.NEXT_PUBLIC_SUPABASE_URL,
+          {
+            postgrestUrl,
+            resolvePostgrestAuth: () => resolveAdminPostgrestJwt(Boolean(postgrestUrl)),
+          },
         ),
         headers: {
           "X-Client-Info": "deskcomm-crm/admin",
@@ -51,4 +86,9 @@ export function createAdminClient(): SupabaseClient {
   );
 
   return _admin;
+}
+
+export function __resetAdminClientForTests(): void {
+  _admin = null;
+  _cachedServiceJwt = null;
 }

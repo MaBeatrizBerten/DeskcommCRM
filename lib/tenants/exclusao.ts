@@ -67,6 +67,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { audit } from "@/lib/audit";
 import { invalidarOrg, invalidarUsuario } from "@/lib/auth/cache-curto";
 import { estaSuspensa } from "@/lib/organizacao/operante";
@@ -327,18 +328,13 @@ async function removerLogins(
   const removidos: string[] = [];
   const mantidos: Array<{ id: string; motivo: string }> = [];
   for (const id of candidatos) {
-    const { error } = await admin.auth.admin.deleteUser(id);
-    // Na retomada, o login pode já ter saído na tentativa interrompida.
-    if (error && (error as { status?: number }).status === 404) {
-      removidos.push(id);
-      await apagarFotoDoPerfil(admin, id);
-      continue;
-    }
+    const res = await adminAuth.deleteUser(id);
     // O banco ainda referencia a pessoa (ex.: autora de um registro que não é
-    // da organização excluída): o GoTrue recusa pela FK e o login fica. É o
+    // da organização excluída): o Postgres recusa pela FK e o login fica. É o
     // desfecho correto — apagar forçado levaria dado alheio junto.
-    if (error) mantidos.push({ id, motivo: error.message });
-    else {
+    if (!res.ok) {
+      mantidos.push({ id, motivo: res.error ?? "delete_failed" });
+    } else {
       removidos.push(id);
       await apagarFotoDoPerfil(admin, id);
     }

@@ -21,6 +21,15 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { ROLE_RANK, type AuthUser, type Role } from "@/lib/auth/types";
 
 vi.mock("@/lib/auth/require-role", () => ({ requireRole: vi.fn() }));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: {
+    getUserById: async (id: string) => ({
+      id,
+      email: `${id.slice(0, 4)}@example.com`,
+      user_metadata: { full_name: `Nome ${id.slice(0, 4)}` },
+    }),
+  },
+}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({
   isServiceRoleConfigured: vi.fn(() => true),
@@ -78,20 +87,6 @@ function fazerAdmin(porTabela: Record<string, unknown[]>, maxRows = Infinity) {
   };
   return {
     from,
-    auth: {
-      admin: {
-        getUserById: (id: string) =>
-          Promise.resolve({
-            data: {
-              user: {
-                id,
-                email: `${id.slice(0, 4)}@example.com`,
-                user_metadata: { full_name: `Nome ${id.slice(0, 4)}` },
-              },
-            },
-          }),
-      },
-    },
   };
 }
 

@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { audit } from "@/lib/audit";
 import { atribuirIndicacao } from "@/lib/cobranca/indicacao";
@@ -661,72 +662,28 @@ async function ensureExternalOwnerUser(
   fullName: string,
   marcador: MarcadorDeProvisionamento,
 ): Promise<string> {
-  const { data, error } = await admin.auth.admin.createUser({
+  const created = await adminAuth.createUser({
     email,
     password: randomBytes(24).toString("base64url"),
-    email_confirm: true,
-    user_metadata: { full_name: fullName },
-    app_metadata: { provisioning: marcador },
+    emailConfirm: true,
+    userMetadata: { full_name: fullName },
+    appMetadata: { provisioning: marcador },
   });
-  if (data?.user) return data.user.id;
-  // `email_exists` é o código do GoTrue atual; versões anteriores só diziam
-  // 422 com "already been registered" na mensagem.
-  const jaExiste =
-    error?.code === "email_exists" ||
-    (error?.status === 422 && /already (been )?registered/i.test(error.message));
-  if (jaExiste) {
+  if (created.user) return created.user.id;
+  if (created.error === "email_exists") {
     const orfa = await donoOrfaoDesteProvisionamento(admin, email, marcador);
     if (orfa) return orfa;
     throw new EmailJaTemContaError();
   }
-  throw new Error(`provisioning: criar dono falhou: ${error?.message ?? "sem usuário"}`);
+  throw new Error(`provisioning: criar dono falhou: ${created.message ?? "sem usuário"}`);
 }
 
-/** Contas por página na varredura do diretório. O servidor pode reduzir. */
-const CONTAS_POR_PAGINA = 200;
-/**
- * Teto de páginas. Sem achar a conta dentro dele, a recusa do item 8 vale (é o
- * comportamento de antes deste conserto) — nunca o reaproveitamento.
- */
-const PAGINAS_DO_DIRETORIO = 50;
-
-/**
- * A conta que ESTE provisionamento deixou órfã, ou `null` quando não há uma.
- *
- * Varre o diretório paginado porque `listUsers` NÃO filtra por e-mail
- * (`@supabase/auth-js` 2.116.0 tipa só `page`/`perPage`; o repo já paga esse
- * preço em `app/api/v1/admin/users/route.ts` e em `useRecoveryCode`). O custo
- * fica no galho RARO: só roda quando o GoTrue já disse que o e-mail existe, e
- * nunca no caminho feliz.
- *
- * A varredura para na página vazia, e não usa `nextPage`: o auth-js o deriva do
- * header Link com `.substring(0, 1)`, então da página 10 em diante ele lê "1" e
- * a varredura andaria para trás.
- *
- * Erro do GoTrue ou do Postgres NÃO vira "não é órfã": seria trocar "não
- * consegui verificar" por uma recusa terminal de 409. Falha alto — o parceiro
- * recebe 500 e a repetição ainda tem conserto.
- */
 async function donoOrfaoDesteProvisionamento(
   admin: ReturnType<typeof createAdminClient>,
   email: string,
   marcador: MarcadorDeProvisionamento,
 ): Promise<string | null> {
-  let conta: { id: string; app_metadata: unknown } | null = null;
-
-  for (let pagina = 1; pagina <= PAGINAS_DO_DIRETORIO && !conta; pagina++) {
-    const { data, error } = await admin.auth.admin.listUsers({
-      page: pagina,
-      perPage: CONTAS_POR_PAGINA,
-    });
-    if (error) {
-      throw new Error(`provisioning: busca da conta do dono falhou: ${error.message}`);
-    }
-    if (data.users.length === 0) break;
-    const achada = data.users.find((u) => u.email?.toLowerCase() === email);
-    if (achada) conta = { id: achada.id, app_metadata: achada.app_metadata };
-  }
-
+  const conta = await adminAuth.getUserByEmail(email);
   if (!conta) return null;
 
   const dela = marcadorDe(conta.app_metadata);
