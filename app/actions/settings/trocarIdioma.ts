@@ -4,12 +4,12 @@ import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
 import { loadAuthUser, resolveActiveOrg } from "@/lib/auth/server";
 import { audit } from "@/lib/audit";
 import { respostaParaOperador } from "@/lib/erros/para-operador";
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
 import { IDIOMAS, type Idioma } from "@/lib/i18n/idiomas";
-import { createClient } from "@/lib/supabase/server";
 
 /**
  * Troca o idioma da interface pelo seletor do topo.
@@ -38,13 +38,12 @@ export async function trocarIdioma(
   const authUser = await loadAuthUser();
   if (!authUser) return { ok: false, error: "unauthenticated" };
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({ data: { locale: idioma } });
+  const res = await updateUserMetadata({ userId: authUser.id, data: { locale: idioma } });
   // #3696: o `getUser` vai para o cache curto; outra sessão da pessoa leria o metadata velho.
   invalidarUsuario(authUser.id);
-  if (error) {
-    // #3747: o toast leva a frase do operador; o texto do GoTrue fica no log.
-    return respostaParaOperador(error, {
+  if (!res.ok) {
+    // #3747: o toast leva a frase do operador; o texto técnico fica no log.
+    return respostaParaOperador({ message: res.error ?? "update_failed" }, {
       contexto: "[idioma] falha ao gravar a preferência de idioma",
       idioma: authUser.idioma,
     });

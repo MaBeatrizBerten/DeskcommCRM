@@ -27,6 +27,7 @@ import { createClient } from "@/lib/supabase/server";
 
 import { ProdutosClient } from "./_client";
 import { FonteDoFeed } from "./_fonte-do-feed";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Produtos" };
@@ -124,8 +125,7 @@ export default async function ProdutosPage({
   );
   const urlsDasFotos: Record<string, string> = {};
   if (caminhos.length > 0) {
-    const { data: assinadas } = await createAdminClient()
-      .storage.from(BUCKET_DAS_FOTOS)
+    const { data: assinadas } = await storageFrom(BUCKET_DAS_FOTOS)
       .createSignedUrls(caminhos, 3600);
     for (const a of assinadas ?? []) {
       if (a.path && a.signedUrl) urlsDasFotos[a.path] = a.signedUrl;

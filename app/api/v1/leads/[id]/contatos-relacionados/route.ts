@@ -80,16 +80,12 @@ export async function GET(_req: NextRequest, ctx: RouteCtx): Promise<Response> {
   }
 
   // Sessão do navegador
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authErr,
-  } = await supabase.auth.getUser();
-  if (authErr || !user) {
+  const authUser = await loadAuthUser();
+  if (!authUser) {
     return fail("unauthenticated", "Auth required.", 401, { requestId });
   }
-  const authUser = await loadAuthUser();
-  return responder(supabase, null, authUser?.idioma ?? "pt-BR", leadId, requestId);
+  const supabase = await createClient();
+  return responder(supabase, null, authUser.idioma ?? "pt-BR", leadId, requestId);
 }
 
 async function responder(

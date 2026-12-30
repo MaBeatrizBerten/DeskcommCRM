@@ -456,6 +456,7 @@ import {
   type ModoDaParada,
 } from './parada-apos-envio';
 import { passarAudioParaEquipe, temAudioSemResposta } from './pausa-por-audio';
+import { storageFrom } from "@/lib/storage";
 
 /**
  * A descrição da ferramenta `request_human_handoff` nos DOIS lados da chave por
@@ -1182,8 +1183,7 @@ export async function uploadDeVoz(input: {
   // no transporte (WAHA fora) trava para sempre: o retry rotaciona o ledger,
   // sintetiza de novo, e o Storage recusa o upload porque o path antigo
   // ainda existe — a nota de voz daquela mensagem nunca mais sai.
-  const { error } = await admin.storage
-    .from('whatsapp-media')
+  const { error } = await storageFrom('whatsapp-media', admin)
     .upload(path, input.audio, { contentType: input.mimeType, upsert: true });
   if (error) throw new Error(`voz_upload_failed: ${error.message}`);
   return path;

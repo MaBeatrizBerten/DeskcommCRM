@@ -3,9 +3,9 @@
 import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
 
-import { createClient } from "@/lib/supabase/server";
 import { audit } from "@/lib/audit";
 import { esquecerDispositivosConfiaveis as esquecer } from "@/lib/auth/dispositivo-confiavel";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 
 /**
  * "Esquecer todos os dispositivos": o próximo login em qualquer navegador volta
@@ -13,10 +13,8 @@ import { esquecerDispositivosConfiaveis as esquecer } from "@/lib/auth/dispositi
  * como provadas na hora — o banco só aceita a sessão enquanto a linha existe.
  */
 export async function esquecerDispositivosConfiaveis(): Promise<{ ok: boolean }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
   if (!user) return { ok: false };
 
   await esquecer(user.id);

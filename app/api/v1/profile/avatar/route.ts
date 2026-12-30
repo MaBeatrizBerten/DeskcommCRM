@@ -56,6 +56,7 @@ import { comIdDaRequisicao, fail, ok } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
 import { checkRateLimit } from "@/lib/ai/dispatcher/rate-limit";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
 import { loadAuthUser } from "@/lib/auth/server";
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
 import { requireSupportWrite } from "@/lib/impersonate/support";
@@ -75,8 +76,7 @@ import {
   RECUSA_DE_FORMATO,
   RECUSA_DE_SVG,
 } from "@/lib/profile/avatar-arquivo";
-import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -108,8 +108,7 @@ async function apagarObjeto(
     });
     return;
   }
-  const { error } = await createAdminClient()
-    .storage.from(BUCKET_DO_AVATAR_DO_PERFIL)
+  const { error } = await storageFrom(BUCKET_DO_AVATAR_DO_PERFIL)
     .remove([caminho]);
   if (error) {
     logger.warn("[profile/avatar] arquivo ficou órfão", {
@@ -192,8 +191,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   const novoId = randomUUID();
   const caminho = caminhoDoAvatar(user.id, novoId);
 
-  const { error: erroUpload } = await createAdminClient()
-    .storage.from(BUCKET_DO_AVATAR_DO_PERFIL)
+  const { error: erroUpload } = await storageFrom(BUCKET_DO_AVATAR_DO_PERFIL)
     .upload(caminho, bytes, { contentType: tipo, upsert: false });
   if (erroUpload) {
     logger.error("[profile/avatar] upload falhou", {
@@ -204,18 +202,16 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   const url = urlDoAvatar(user.id, novoId);
-  const supabase = await createClient();
-  const { error: erroGravacao } = await supabase.auth.updateUser({ data: { avatar_url: url } });
-  if (erroGravacao) {
+  const gravacao = await updateUserMetadata({ userId: user.id, data: { avatar_url: url } });
+  if (!gravacao.ok) {
     // A gravação falhou DEPOIS do upload: o objeto novo é que vira órfão. Tentar
     // apagá-lo é o caminho certo e não bloqueia a resposta.
-    void createAdminClient()
-      .storage.from(BUCKET_DO_AVATAR_DO_PERFIL)
+    void storageFrom(BUCKET_DO_AVATAR_DO_PERFIL)
       .remove([caminho])
       .catch(() => undefined);
     logger.error("[profile/avatar] gravação do avatar_url falhou", {
       requestId,
-      detalhe: erroGravacao.message,
+      detalhe: gravacao.error ?? "update_failed",
     });
     return fail("internal_error", traduzir("Erro ao gravar a foto.", user.idioma), 500, {
       requestId,
@@ -266,12 +262,11 @@ export async function DELETE(req: NextRequest): Promise<Response> {
 
   const anterior = caminhoDoAvatarGravado(user.avatar_url, user.id);
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({ data: { avatar_url: null } });
-  if (error) {
+  const remocao = await updateUserMetadata({ userId: user.id, data: { avatar_url: null } });
+  if (!remocao.ok) {
     logger.error("[profile/avatar] remoção do avatar_url falhou", {
       requestId,
-      detalhe: error.message,
+      detalhe: remocao.error ?? "update_failed",
     });
     return fail("internal_error", traduzir("Erro ao remover a foto.", user.idioma), 500, {
       requestId,

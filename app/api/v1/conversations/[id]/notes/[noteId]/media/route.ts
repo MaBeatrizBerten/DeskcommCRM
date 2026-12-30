@@ -29,6 +29,7 @@ import { comIdDaRequisicao, fail } from "@/lib/api/wrappers";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { assinarMidiaParaONavegador } from "@/lib/messaging/media/midia-no-navegador";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -89,7 +90,7 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
   }
 
   const assinada = await assinarMidiaParaONavegador(
-    createAdminClient().storage.from("internal-media"),
+    storageFrom("internal-media"),
     nota.media_storage_path,
     SIGNED_URL_TTL_S,
     { mime: nota.media_mime },

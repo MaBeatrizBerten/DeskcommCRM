@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { seAgenciasDesligado } from "@/lib/agencias/modulo";
 import { cookies } from "next/headers";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { createClient } from "@/lib/supabase/server";
 import { cookieSecure } from "@/lib/supabase/cookie-secure";
 import { ok, fail } from "@/lib/api/wrappers";
@@ -11,11 +12,10 @@ export async function POST() {
   const requestId = randomUUID();
   const desligado = await seAgenciasDesligado(requestId);
   if (desligado) return desligado;
-  const db = await createClient();
-  const {
-    data: { user },
-  } = await db.auth.getUser();
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
   if (!user) return fail("unauthenticated", "Entre novamente.", 401, { requestId });
+  const db = await createClient();
   const { data, error } = await db.rpc("fn_agencia_encerrar_sessao");
   if (error)
     return fail("upstream_unavailable", "Não foi possível encerrar o acesso ao cliente.", 503, {

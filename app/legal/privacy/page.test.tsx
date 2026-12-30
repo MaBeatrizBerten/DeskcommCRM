@@ -6,10 +6,8 @@ vi.mock("next/navigation", () => ({
     throw new Error(`NEXT_REDIRECT:${destino}`);
   }),
 }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: { getUser: async () => ({ data: { user: null } }) },
-  }),
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: async () => null,
 }));
 vi.mock("@/lib/i18n/idiomaAnonimo", () => ({ idiomaDoVisitante: async () => "pt-BR" }));
 vi.mock("@/lib/legal/operador", () => ({

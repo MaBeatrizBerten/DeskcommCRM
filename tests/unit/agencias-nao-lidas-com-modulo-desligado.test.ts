@@ -71,8 +71,8 @@ function cookieDeSessao(sessao = 0): { name: string; value: string } {
   const exp = EXPIRACAO_DO_TOKEN_S + sessao;
   const token = `${b64({ alg: "HS256" })}.${b64({ sub: estado.usuarioAtual, exp, s: sessao })}.assinatura`;
   return {
-    name: "sb-deskcomm-auth",
-    value: `base64-${b64({ access_token: token, expires_at: exp })}`,
+    name: "dsk_access_token",
+    value: token,
   };
 }
 
@@ -142,44 +142,45 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      getUser: async () => ({
-        data: {
-          user: { id: estado.usuarioAtual, email: "agencia@example.com", user_metadata: {} },
-        },
-        error: null,
-      }),
-      mfa: {
-        getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal2" } }),
-      },
-    },
-    from: (tabela: string) => {
-      if (tabela === "agencia_configuracoes") {
-        estado.leiturasDeAgencia += 1;
-        return cadeia(() => ({ data: estado.agencias, error: estado.erroDeAgencia }));
-      }
-      // Como o banco real: `revoke all ... from anon, authenticated`. Um gate
-      // que lesse com a sessão diria "desligado" sempre, e os casos LIGADO
-      // abaixo ficariam vermelhos — é a guarda dessa regressão.
-      if (tabela === "platform_config" || tabela === "modulos_instalados") {
-        return cadeia(() => ({
-          data: null,
-          error: { code: "42501", message: `permission denied for table ${tabela}` },
-        }));
-      }
-      if (tabela === "user_organizations") {
-        return cadeia(() => ({ data: estado.membros, error: null }));
-      }
-      return cadeia(() => ({ data: null, error: null }));
-    },
-    rpc: async (fn: string) => {
-      if (fn === "fn_user_role_in_org") return { data: "admin", error: null };
-      if (fn === "fn_support_context") return { data: null, error: null };
-      return { data: true, error: null };
-    },
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: async () => ({
+    user: { id: estado.usuarioAtual, email: "agencia@example.com", user_metadata: {} },
+    session: { id: "sessao-agencia", user_id: estado.usuarioAtual, aal: "aal2", created_at: "", updated_at: "", not_after: null, revoked_at: null },
+    claims: { sub: estado.usuarioAtual, session_id: "sessao-agencia", aal: "aal2", role: "authenticated", typ: "access", iat: 0, exp: EXPIRACAO_DO_TOKEN_S },
   }),
+}));
+
+vi.mock("@/lib/db", () => ({
+  queryOne: async (sql: string) => {
+    if (sql.includes("from public.platform_admins")) return null;
+    if (sql.includes("from public.platform_support_sessions")) return null;
+    return null;
+  },
+  query: async (sql: string) => {
+    if (sql.includes("from public.user_organizations")) {
+      return estado.membros.map((m) => ({
+        organization_id: m.organization_id,
+        role: m.role,
+        interface_settings: null,
+        senha_provisoria: false,
+        accepted_at: null,
+        display_name: "Acme",
+        locale: null,
+        timezone: null,
+        currency: null,
+        country: null,
+        status: "active",
+        suspended_kind: null,
+        empresa_interface_settings: null,
+      }));
+    }
+    if (sql.includes("from public.agencia_configuracoes")) {
+      estado.leiturasDeAgencia += 1;
+      if (estado.erroDeAgencia) throw new Error(estado.erroDeAgencia.message);
+      return estado.agencias;
+    }
+    return [];
+  },
 }));
 
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
@@ -317,7 +318,7 @@ describe("agências na autorização: gate dentro do cache curto (#5794/#5802)",
     expect(estado.leiturasDeAgencia).toBe(1);
     expect(logger.warn).toHaveBeenCalledWith(
       "[auth] agências da pessoa: leitura falhou — tratando como nenhuma",
-      { code: "PGRST002", message: "name resolution failed" },
+      { message: "name resolution failed" },
     );
 
     // Erro é incidente, não estado: a próxima requisição relê a tabela.

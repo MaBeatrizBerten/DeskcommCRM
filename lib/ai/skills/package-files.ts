@@ -24,6 +24,7 @@
  * ensino na rota.
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { storageFrom, type StorageBucket } from "@/lib/storage";
 
 const SKILL_ASSETS_BUCKET = 'skill-assets';
 
@@ -58,7 +59,7 @@ export async function copiarArquivosDoPacote(
   const caminhos = caminhosDoManifesto(input.manifest);
   if (caminhos.length === 0) return;
 
-  const bucket = deps.admin.storage.from(SKILL_ASSETS_BUCKET);
+  const bucket = storageFrom(SKILL_ASSETS_BUCKET, deps.admin);
   const copiados: string[] = [];
 
   for (const caminho of caminhos) {
@@ -90,7 +91,7 @@ export async function copiarArquivosDoPacote(
  * versão que NENHUM ponteiro aponta — nunca no caminho de quem joga.
  */
 async function removerJaCopiados(
-  bucket: ReturnType<SupabaseClient['storage']['from']>,
+  bucket: StorageBucket,
   copiados: readonly string[],
 ): Promise<void> {
   if (copiados.length === 0) return;

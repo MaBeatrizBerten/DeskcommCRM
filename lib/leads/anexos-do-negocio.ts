@@ -65,6 +65,7 @@ import { isLeadAttachmentPathOwnedBy } from "@/lib/messaging/media/upload-valida
 import { MAX_MEDIA_BYTES, MAX_MEDIA_MB } from "@/lib/messaging/media/types";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logger } from "@/lib/logger";
+import { storageFrom } from "@/lib/storage";
 
 /** O bucket onde o anexo de campo do negócio mora (o mesmo do upload). */
 export const BUCKET_DO_ANEXO_DO_NEGOCIO = "internal-media";
@@ -304,8 +305,7 @@ export interface DependenciasDaLeituraDeAnexo {
  * esta função não decide nada sobre autorização, só assina o que foi autorizado.
  */
 async function assinarNoStorage(caminho: string, validadeEmSegundos: number): Promise<string | null> {
-  const { data, error } = await createAdminClient()
-    .storage.from(BUCKET_DO_ANEXO_DO_NEGOCIO)
+  const { data, error } = await storageFrom(BUCKET_DO_ANEXO_DO_NEGOCIO)
     .createSignedUrl(caminho, validadeEmSegundos);
 
   if (error || !data?.signedUrl) {

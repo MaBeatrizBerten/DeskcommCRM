@@ -67,6 +67,7 @@ import {
   tipoDeMaterial,
 } from "@/lib/materiais/materiais";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -224,8 +225,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   const bytes = new Uint8Array(await escolhido.arrayBuffer());
-  const { error: erroUpload } = await admin.storage
-    .from(BUCKET_DOS_MATERIAIS)
+  const { error: erroUpload } = await storageFrom(BUCKET_DOS_MATERIAIS, admin)
     .upload(caminho, bytes, { contentType: tipo.mime, upsert: false });
   if (erroUpload) {
     logger.error("[materiais] upload falhou", { detalhe: erroUpload.message, requestId });
@@ -252,8 +252,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     });
     // O arquivo subiu e a linha não existe: sem esta limpeza ele fica órfão no
     // bucket, e ninguém saberia por quê.
-    await admin.storage
-      .from(BUCKET_DOS_MATERIAIS)
+    await storageFrom(BUCKET_DOS_MATERIAIS, admin)
       .remove([caminho])
       .catch(() => null);
     return fail("internal_error", t("Falha ao cadastrar o material."), 500, { requestId });
@@ -277,8 +276,7 @@ export async function POST(req: NextRequest): Promise<Response> {
       // Material sem vínculo não é oferecido a agente nenhum: desfaz os dois
       // lados em vez de deixar um cadastro que não faz nada.
       await admin.from("crm_materiais").delete().eq("id", materialId).eq("organization_id", orgId);
-      await admin.storage
-        .from(BUCKET_DOS_MATERIAIS)
+      await storageFrom(BUCKET_DOS_MATERIAIS, admin)
         .remove([caminho])
         .catch(() => null);
       return fail("internal_error", t("Falha ao ligar o material aos agentes."), 500, {

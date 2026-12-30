@@ -20,10 +20,10 @@ import { revalidatePath } from "next/cache";
 
 import { audit } from "@/lib/audit";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
-import { loadAuthUser } from "@/lib/auth/server";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
+import { loadAuthUser, metadadosDaSessao } from "@/lib/auth/server";
 import { supportWriteError } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
-import { createClient } from "@/lib/supabase/server";
 import {
   CHAVE_DA_PREFERENCIA,
   lerPreferenciaDeLembrete,
@@ -57,16 +57,16 @@ export async function updateTaskReminderPrefs(
   if (!authUser) return { ok: false, erro: "sessao" };
   if (supportWriteError(authUser.support)) return { ok: false, erro: "somente_leitura" };
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({
+  const res = await updateUserMetadata({
+    userId: authUser.id,
     data: { [CHAVE_DA_PREFERENCIA]: parsed.data },
   });
   // #3696: o `getUser` vai para o cache curto; outra sessão da pessoa leria o metadata velho.
   invalidarUsuario(authUser.id);
-  if (error) {
-    logger.error("[task-reminder-prefs] updateUser falhou", {
+  if (!res.ok) {
+    logger.error("[task-reminder-prefs] updateUserMetadata falhou", {
       user_id: authUser.id,
-      error: error.message,
+      error: res.error ?? "update_failed",
     });
     return { ok: false, erro: "falha" };
   }
@@ -108,10 +108,9 @@ export async function carregarTaskReminderPrefs(): Promise<{
 }> {
   const authUser = await loadAuthUser();
   if (!authUser) return { ok: false, preferencia: lerPreferenciaDeLembrete(undefined) };
-  const supabase = await createClient();
-  const { data } = await supabase.auth.getUser();
+  const metadata = await metadadosDaSessao();
   return {
     ok: true,
-    preferencia: lerPreferenciaDeLembrete(data.user?.user_metadata ?? undefined),
+    preferencia: lerPreferenciaDeLembrete(metadata),
   };
 }

@@ -43,6 +43,7 @@ import { extensaoDe, farejarTipo, pareceSvg } from "@/lib/branding/logo-arquivo"
 import { traduzir } from "@/lib/i18n/dicionario";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 /** A revisão leva até 24h; a margem tem de caber num feriado. */
 const VALIDADE_SEGUNDOS = 7 * 24 * 60 * 60;
@@ -116,16 +117,14 @@ export async function subirImagemDoCabecalho(req: NextRequest): Promise<Response
   const caminho = `${org.orgId}/templates/${randomUUID()}.${ext}`;
   const admin = createAdminClient();
 
-  const { error: erroUp } = await admin.storage
-    .from("whatsapp-media")
+  const { error: erroUp } = await storageFrom("whatsapp-media", admin)
     .upload(caminho, Buffer.from(bytes), { contentType: tipoReal, upsert: false });
   if (erroUp) {
     logger.error("[templates/media] upload falhou", { detail: erroUp.message, requestId });
     return fail("internal_error", "Erro ao subir a imagem.", 500, { requestId });
   }
 
-  const { data: assinada, error: erroUrl } = await admin.storage
-    .from("whatsapp-media")
+  const { data: assinada, error: erroUrl } = await storageFrom("whatsapp-media", admin)
     .createSignedUrl(caminho, VALIDADE_SEGUNDOS);
   if (erroUrl || !assinada?.signedUrl) {
     logger.error("[templates/media] assinatura falhou", {

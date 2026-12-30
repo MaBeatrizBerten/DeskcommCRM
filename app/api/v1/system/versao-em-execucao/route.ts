@@ -23,8 +23,8 @@ import { randomUUID } from "node:crypto";
 import { cookies } from "next/headers";
 
 import { fail, ok } from "@/lib/api/wrappers";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { validarIdentidade } from "@/lib/supabase/identidade-validada";
-import { createClient } from "@/lib/supabase/server";
 
 export const dynamic = "force-dynamic";
 
@@ -32,11 +32,16 @@ const SEM_CACHE = { "Cache-Control": "private, no-store" } as const;
 
 export async function GET(): Promise<Response> {
   const requestId = randomUUID();
-  const supabase = await createClient();
   const {
     data: { user },
     error,
-  } = await validarIdentidade(() => supabase.auth.getUser(), (await cookies()).getAll());
+  } = await validarIdentidade(
+    async () => {
+      const ctx = await getSessionFromServerCookies();
+      return { data: { user: ctx?.user ?? null }, error: null };
+    },
+    (await cookies()).getAll(),
+  );
   if (error || !user) {
     return fail("unauthenticated", "Faça login para continuar.", 401, {
       requestId,

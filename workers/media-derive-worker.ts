@@ -58,6 +58,7 @@ import { DETALHE_CREDENCIAL_AUSENTE, erroDeConfiguracao } from "@/lib/event-log/
 import { MENSAGEM_REDIGIDA } from "@/lib/lgpd/cascata";
 import { lerPessoalDaConversa } from "@/lib/contacts/contato-pessoal";
 import { avaliarPedidosFalados } from "@/workers/media-derive-worker.pedidos";
+import { storageFrom } from "@/lib/storage";
 
 export const MEDIA_DERIVE_CONSUMER_KEY = "media_derive_v1";
 const DRAIN_MAX_ATTEMPTS = 5; // espelho de lib/event-log/drain.ts
@@ -320,7 +321,7 @@ export async function deriveMessageMedia(row: EventRow): Promise<HandlerResult> 
   };
 
   try {
-    const dl = await admin.storage.from("whatsapp-media").download(msg.media_storage_path);
+    const dl = await storageFrom("whatsapp-media", admin).download(msg.media_storage_path);
     if (dl.error || !dl.data) throw new Error(`storage_download_failed: ${dl.error?.message ?? "no_data"}`);
     const buffer = Buffer.from(await dl.data.arrayBuffer());
 

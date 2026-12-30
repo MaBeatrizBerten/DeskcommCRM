@@ -23,7 +23,7 @@
  * guardado (`info()`). Consulta que falha, objeto sem tipo ou divergência →
  * download. A consulta só acontece quando a linha já abriria na aba.
  */
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { StorageBucket } from "@/lib/storage/types";
 
 import { urlAssinadaParaDownload } from "./download-com-nome";
 import { tipoCanonico } from "./tipo-canonico";
@@ -81,7 +81,7 @@ export function cabecalhosDoArquivo(mime: string | null | undefined): Record<str
   };
 }
 
-type Bucket = Pick<ReturnType<SupabaseClient["storage"]["from"]>, "createSignedUrl" | "info">;
+type Bucket = Pick<StorageBucket, "createSignedUrl" | "info">;
 
 /** O tipo com que o objeto está guardado no Storage; `null` em qualquer falha (quem chama baixa). */
 async function tipoDoObjeto(bucket: Bucket, caminho: string): Promise<string | null> {

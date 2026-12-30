@@ -11,6 +11,7 @@ import {
 } from "@/lib/catalogo/fotos";
 import { assertUrlDeMidiaSegura } from "@/lib/messaging/media/url-de-midia-externa";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 /**
  * A FOTO DA PLANILHA VIRA ARQUIVO NOSSO — a URL é só o meio de transporte.
@@ -190,7 +191,7 @@ export async function guardarFotosPorUrl(pedido: Pedido): Promise<ResultadoDasFo
 
   const limpar = async (): Promise<void> => {
     if (caminhos.length === 0) return;
-    await createAdminClient().storage.from(BUCKET_DAS_FOTOS).remove([...caminhos]);
+    await storageFrom(BUCKET_DAS_FOTOS).remove([...caminhos]);
   };
 
   for (const url of urls) {
@@ -204,8 +205,7 @@ export async function guardarFotosPorUrl(pedido: Pedido): Promise<ResultadoDasFo
     // Nome derivado da URL pode já existir no bucket (a foto saiu do feed e
     // voltou; o arquivo antigo não é apagado): é a mesma origem, e sobrescrever
     // é o que deixa a rodada guardar a foto de novo.
-    const { error } = await createAdminClient()
-      .storage.from(BUCKET_DAS_FOTOS)
+    const { error } = await storageFrom(BUCKET_DAS_FOTOS)
       .upload(caminho, baixada.bytes, { contentType: tipo, upsert: nomear !== undefined });
     if (error) {
       await limpar();

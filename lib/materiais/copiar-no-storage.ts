@@ -14,6 +14,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 
 import { BUCKET_DA_CONVERSA, BUCKET_DOS_MATERIAIS } from './materiais';
+import { storageFrom } from "@/lib/storage";
 
 /** Copia do bucket da empresa para a conversa. `true` = o arquivo está no destino. */
 export type CopiarMaterial = (origem: string, destino: string) => Promise<boolean>;
@@ -24,8 +25,7 @@ interface Log {
 
 export function copiarMaterialNoStorage(log: Log): CopiarMaterial {
   return async (origem, destino) => {
-    const { error } = await createAdminClient()
-      .storage.from(BUCKET_DOS_MATERIAIS)
+    const { error } = await storageFrom(BUCKET_DOS_MATERIAIS)
       .copy(origem, destino, { destinationBucket: BUCKET_DA_CONVERSA });
     if (!error) return true;
     // Já copiado antes para esta conversa: o arquivo que precisamos está lá.

@@ -129,6 +129,7 @@ import { jidsDeMencao, participanteDoJid } from "@/lib/grupos/mencao-no-envio";
 import { rotularParticipantes } from "@/lib/grupos/rotulos-de-participantes";
 import { CHAVE_DAS_MENCOES, textoComMencoesResolvidas } from "@/lib/messaging/mencoes-de-grupo";
 import type { RemetenteDeGrupo } from "@/lib/messaging/remetente-de-grupo";
+import { storageFrom } from "@/lib/storage";
 
 type SB = SupabaseClient;
 
@@ -620,8 +621,7 @@ const SEGUNDOS_DA_URL_ASSINADA = 600;
  */
 async function urlAssinadaDaMidia(storagePath: string): Promise<string> {
   const admin = createAdminClient();
-  const { data: signed, error: signErr } = await admin.storage
-    .from("whatsapp-media")
+  const { data: signed, error: signErr } = await storageFrom("whatsapp-media", admin)
     .createSignedUrl(storagePath, SEGUNDOS_DA_URL_ASSINADA);
   if (signErr || !signed?.signedUrl) {
     throw new Error(`storage_sign_failed: ${signErr?.message ?? "no_url"}`);

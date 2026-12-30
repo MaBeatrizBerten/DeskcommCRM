@@ -43,25 +43,22 @@ vi.mock("@/lib/audit", () => ({ audit: h.audit }));
 vi.mock("@/lib/auth/server", () => ({ loadAuthUser: h.loadAuthUser }));
 vi.mock("@/lib/impersonate/support", () => ({ supportWriteError: h.supportWriteError }));
 vi.mock("@/lib/logger", () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      updateUser: async ({ data }: { data: Record<string, unknown> }) => {
-        h.updateUser(data);
-        if (h.erroDeUpdate) return { data: null, error: h.erroDeUpdate };
-        const atual = h.metadata.get(h.sessao) ?? {};
-        h.metadata.set(h.sessao, { ...atual, ...data });
-        return { data: { user: { id: h.sessao } }, error: null };
-      },
-      getUser: async () => {
-        if (h.erroDeGet) return { data: { user: null }, error: h.erroDeGet };
-        return {
-          data: { user: { id: h.sessao, user_metadata: h.metadata.get(h.sessao) ?? {} } },
-          error: null,
-        };
-      },
-    },
-  }),
+vi.mock("@/lib/auth/engine/service", () => ({
+  updateUserMetadata: async ({ data }: { userId: string; data: Record<string, unknown> }) => {
+    h.updateUser(data);
+    if (h.erroDeUpdate) return { ok: false, error: h.erroDeUpdate.message };
+    const atual = h.metadata.get(h.sessao) ?? {};
+    h.metadata.set(h.sessao, { ...atual, ...data });
+    return { ok: true };
+  },
+  getSessionFromServerCookies: async () => {
+    if (h.erroDeGet) throw new Error(h.erroDeGet.message);
+    return {
+      user: { id: h.sessao, user_metadata: h.metadata.get(h.sessao) ?? {} },
+      session: { id: "s1" },
+      claims: { sub: h.sessao },
+    };
+  },
 }));
 
 import { carregarModulosDaLateral, salvarModulosDaLateral } from "./modulosDaLateral";

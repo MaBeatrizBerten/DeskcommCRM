@@ -789,6 +789,22 @@ const schema = z.object({
    */
   RECADOS_ORIGEM: z.string().optional().default(""),
   RECADOS_CHAVE_PUBLICA: z.string().optional().default(""),
+
+  /**
+   * Armazenamento de objetos (Fase 4 — substituição do Supabase Storage).
+   * Todas opcionais e em `z.string()` cru (nunca `.url()` / `required()`),
+   * para não derrubar o boot quando vazias ou durante a transição.
+   * Drivers suportados em `STORAGE_DRIVER`: `s3`, `local`, `supabase` ou vazio (`auto`).
+   */
+  STORAGE_DRIVER: z.string().optional().default(""),
+  STORAGE_S3_ENDPOINT: z.string().optional().default(""),
+  STORAGE_S3_PUBLIC_ENDPOINT: z.string().optional().default(""),
+  STORAGE_S3_REGION: z.string().optional().default(""),
+  STORAGE_S3_BUCKET: z.string().optional().default(""),
+  STORAGE_S3_ACCESS_KEY_ID: z.string().optional().default(""),
+  STORAGE_S3_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  STORAGE_S3_FORCE_PATH_STYLE: z.string().optional().default(""),
+  STORAGE_LOCAL_DIR: z.string().optional().default(""),
 });
 
 const rawEnv: Record<string, string | undefined> = { ...process.env };

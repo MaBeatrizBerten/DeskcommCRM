@@ -28,6 +28,7 @@ import {
   midiaPertenceAoTemplate,
   type MidiaDeTemplate,
 } from "@/lib/templates/midias";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -74,8 +75,7 @@ export async function GET(req: NextRequest, { params }: RouteParams): Promise<Re
     return fail("not_found", t("Imagem não encontrada."), 404, { requestId });
   }
 
-  const { data: objeto, error: erroBaixa } = await createAdminClient()
-    .storage.from(BUCKET_DAS_MIDIAS)
+  const { data: objeto, error: erroBaixa } = await storageFrom(BUCKET_DAS_MIDIAS)
     .download(midia.storage_path);
   if (erroBaixa || !objeto) {
     return fail("not_found", t("Imagem não encontrada."), 404, { requestId });

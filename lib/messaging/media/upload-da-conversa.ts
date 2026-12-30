@@ -25,6 +25,7 @@ import { nomeDeArquivoLimpo, NOME_DE_ARQUIVO_MAX } from "./nome-de-arquivo";
 import { extFromMime } from "./types";
 import { mimeParaUpload, type MessageKind, validateOutboundMedia } from "./upload-validation";
 import { transcodificarNotaDeVoz } from "./voice-transcode";
+import { storageFrom } from "@/lib/storage";
 
 /** O bucket onde a mídia outbound mora — o mesmo do envio e do download. */
 export const BUCKET_DA_MIDIA_OUTBOUND = "whatsapp-media";
@@ -156,8 +157,7 @@ export async function gravarMidiaDaConversa(
 
   const storagePath = `${pedido.organizationId}/${pedido.conversationId}/out-${randomUUID()}.${extFromMime(audio.mime)}`;
   const admin = createAdminClient();
-  const { error: upErr } = await admin.storage
-    .from(BUCKET_DA_MIDIA_OUTBOUND)
+  const { error: upErr } = await storageFrom(BUCKET_DA_MIDIA_OUTBOUND, admin)
     .upload(storagePath, audio.buffer, { contentType: audio.mime, upsert: false });
   if (upErr) {
     console.error("[conversations.media] upload failed", upErr.message);

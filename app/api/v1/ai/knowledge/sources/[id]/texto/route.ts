@@ -40,6 +40,7 @@ import { caminhoDaOrganizacao } from "@/lib/ai/knowledge/caminho-do-arquivo";
 import { veioDeTextoColado } from "@/lib/ai/rag/tipos-de-fonte";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -135,8 +136,7 @@ export async function PUT(
 
   const admin = createAdminClient();
 
-  const { error: upErr } = await admin.storage
-    .from(BUCKET_DE_CONHECIMENTO)
+  const { error: upErr } = await storageFrom(BUCKET_DE_CONHECIMENTO, admin)
     .upload(caminho, Buffer.from(texto, "utf8"), {
       contentType: "text/markdown",
       upsert: true,

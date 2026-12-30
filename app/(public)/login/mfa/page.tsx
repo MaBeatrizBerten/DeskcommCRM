@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
+import { isMfaEnrolled } from "@/lib/auth/server";
 import { MfaForm } from "@/components/auth/MfaForm";
 import { idiomaDoVisitante } from "@/lib/i18n/idiomaAnonimo";
 import { traduzir } from "@/lib/i18n/dicionario";
@@ -15,14 +16,10 @@ export default async function MfaChallengePage({
   searchParams: Promise<{ next?: string }>;
 }) {
   const { next } = await searchParams;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = (await getSessionFromServerCookies())?.user ?? null;
   if (!user) redirect("/login");
 
-  const { data: factorsData } = await supabase.auth.mfa.listFactors();
-  const hasVerified = !!factorsData?.totp?.some((f) => f.status === "verified");
+  const hasVerified = await isMfaEnrolled();
   if (!hasVerified) redirect("/app");
 
   const idioma = await idiomaDoVisitante(

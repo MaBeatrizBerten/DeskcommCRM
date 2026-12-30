@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { invalidarSessao, invalidarUsuario, sessaoDosCookies } from "@/lib/auth/cache-curto";
 import { cookieSecure } from "@/lib/supabase/cookie-secure";
@@ -12,11 +12,10 @@ import { IMPERSONATE_COOKIE_NAME } from "@/lib/impersonate/cookie";
 /** A própria sessão pode sair depois de expiração/revogação de plataforma. */
 export async function POST() {
   const requestId = randomUUID();
-  const db = await createClient();
-  const { data: { user } } = await db.auth.getUser();
-  if (!user) return fail("unauthenticated", "Entre novamente.", 401, { requestId });
-  const { data: claims } = await db.auth.getClaims();
-  const sessionId = claims?.claims.session_id;
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
+  if (!user || !ctx) return fail("unauthenticated", "Entre novamente.", 401, { requestId });
+  const sessionId = ctx.session.id;
   if (!z.string().uuid().safeParse(sessionId).success) return fail("unauthenticated", "Sessão inválida.", 401, { requestId });
   const { data: session, error } = await createAdminClient().rpc("fn_end_support", { p_actor: user.id, p_session: sessionId });
   if (error) return fail("upstream_unavailable", "Não foi possível encerrar o acompanhamento. Tente novamente.", 503, { requestId });

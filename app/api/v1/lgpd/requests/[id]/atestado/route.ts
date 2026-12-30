@@ -29,6 +29,7 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { requireRole } from "@/lib/auth/require-role";
 import { BUCKET_DO_ATESTADO } from "@/lib/lgpd/emitir-atestado";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 /** Vida da URL assinada: o tempo de um download, não o de um arquivo. */
 const EXPIRA_EM_SEGUNDOS = 900;
@@ -89,8 +90,7 @@ export async function GET(
     );
   }
 
-  const { data: assinada, error: errAssinatura } = await admin.storage
-    .from(BUCKET_DO_ATESTADO)
+  const { data: assinada, error: errAssinatura } = await storageFrom(BUCKET_DO_ATESTADO, admin)
     .createSignedUrl(atestado.path, EXPIRA_EM_SEGUNDOS);
 
   if (errAssinatura || !assinada?.signedUrl) {

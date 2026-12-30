@@ -61,6 +61,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { PROVIDERS_DE_MENSAGEM } from "@/lib/channels/capabilities";
 import { autorizaCron } from "@/lib/auth/cron-auth";
 import { chatIdDoContato, type ContatoDaFoto } from "@/lib/contacts/chat-id-do-contato";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -264,8 +265,7 @@ async function handle(req: NextRequest): Promise<Response> {
       // de acumular um arquivo órfão por refresh (7 dias × N contatos viraria
       // lixo pago no bucket).
       const path = `${c.organization_id}/avatars/${c.id}.jpg`;
-      const { error: upErr } = await admin.storage
-        .from("whatsapp-media")
+      const { error: upErr } = await storageFrom("whatsapp-media", admin)
         .upload(path, buf, { contentType: "image/jpeg", upsert: true });
       if (upErr) {
         await carimbar(null);

@@ -23,6 +23,7 @@ import {
 } from "@/lib/catalogo/snapshot-de-apresentacao";
 import { kindFromMime } from "@/lib/messaging/media/upload-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const BUCKET_DA_MIDIA_DA_CONVERSA = "whatsapp-media";
 
@@ -165,12 +166,11 @@ function productionStorage(): CatalogPresentationStorage {
   const admin = createAdminClient();
   return {
     async download(bucket, path) {
-      const result = await admin.storage.from(bucket).download(path);
+      const result = await storageFrom(bucket, admin).download(path);
       return result as { data: Blob | null; error: StorageError | null };
     },
     async copy(input) {
-      const result = await admin.storage
-        .from(input.source_bucket)
+      const result = await storageFrom(input.source_bucket, admin)
         .copy(input.source_path, input.destination_path, {
           destinationBucket: input.destination_bucket,
         });

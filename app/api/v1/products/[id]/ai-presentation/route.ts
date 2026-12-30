@@ -17,6 +17,7 @@ import { traduzir } from "@/lib/i18n/dicionario";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -69,8 +70,7 @@ async function sanitizedPresentation(
       audio_size_bytes: null,
     });
   }
-  const { data } = await createAdminClient()
-    .storage.from(BUCKET_DA_APRESENTACAO)
+  const { data } = await storageFrom(BUCKET_DA_APRESENTACAO)
     .createSignedUrl(row.audio_storage_path, 3600);
   return publicCatalogProductPresentation(row, data?.signedUrl ?? null);
 }

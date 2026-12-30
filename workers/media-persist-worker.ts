@@ -33,6 +33,7 @@ import { storagePathFor } from "@/lib/messaging/media/types";
 import { MENSAGEM_REDIGIDA } from "@/lib/lgpd/cascata";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const MEDIA_PERSIST_CONSUMER_KEY = "media_persist_v1";
 // Espelha MAX_ATTEMPTS de lib/event-log/drain.ts (não exportado de lá).
@@ -200,8 +201,7 @@ export async function persistMessageMedia(row: EventRow): Promise<HandlerResult>
 
   const mime = tipoCanonico(media.mime);
   const path = storagePathFor(msg.organization_id, msg.conversation_id, msg.id, mime);
-  const { error: uploadErr } = await admin.storage
-    .from("whatsapp-media")
+  const { error: uploadErr } = await storageFrom("whatsapp-media", admin)
     .upload(path, media.buffer, { contentType: mime, upsert: true });
   if (uploadErr) {
     if (isLastAttempt) {
@@ -227,7 +227,7 @@ export async function persistMessageMedia(row: EventRow): Promise<HandlerResult>
     // do bucket o que existia quando ela rodou; o objeto que ACABOU de subir
     // nasceu depois e não seria alcançado por ninguém — sem esta remoção o
     // arquivo da pessoa anonimizada ficaria no Storage, órfão.
-    const { error: rmErr } = await admin.storage.from("whatsapp-media").remove([path]);
+    const { error: rmErr } = await storageFrom("whatsapp-media", admin).remove([path]);
     if (rmErr) {
       logger.error("[media-persist] mensagem anonimizada durante a persistência; remoção do objeto falhou", {
         message_id: msg.id,

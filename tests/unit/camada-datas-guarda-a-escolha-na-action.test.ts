@@ -27,8 +27,11 @@ vi.mock("@/lib/auth/server", () => ({ loadAuthUser: vi.fn() }));
 vi.mock("@/lib/auth/cache-curto", () => ({ invalidarUsuario: vi.fn() }));
 vi.mock("@/lib/impersonate/support", () => ({ supportWriteError: vi.fn(() => null) }));
 vi.mock("@/lib/logger", () => ({ logger: { error: vi.fn(), warn: vi.fn(), info: vi.fn() } }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: vi.fn(async () => ({ auth: { updateUser: updateUserMock } })),
+vi.mock("@/lib/auth/engine/service", () => ({
+  updateUserMetadata: vi.fn(async ({ data }: { userId: string; data: Record<string, unknown> }) => {
+    const res = await updateUserMock({ data });
+    return res?.error ? { ok: false, error: res.error.message } : { ok: true };
+  }),
 }));
 
 import { definirCamadaDatasDosNegocios } from "@/app/actions/settings/definirCamadaDatasDosNegocios";

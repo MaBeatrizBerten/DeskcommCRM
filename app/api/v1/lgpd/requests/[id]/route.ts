@@ -28,6 +28,7 @@ import { requireRole } from "@/lib/auth/require-role";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { logger } from "@/lib/logger";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -139,8 +140,7 @@ export async function GET(
         return null;
       }
       try {
-        const { data: signedData, error: signErr } = await admin.storage
-          .from("lgpd-exports")
+        const { data: signedData, error: signErr } = await storageFrom("lgpd-exports", admin)
           // O atributo HTML download sozinho não cobre Storage cross-origin.
           .createSignedUrl(caminho, 72 * 60 * 60, { download: nome });
         if (!signErr && signedData?.signedUrl) return signedData.signedUrl;

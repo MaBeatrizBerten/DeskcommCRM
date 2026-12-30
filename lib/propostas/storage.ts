@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { storageFrom } from "@/lib/storage";
 
 const BUCKET = "propostas";
 
@@ -9,13 +10,11 @@ export async function salvarPdfDaProposta(
 ): Promise<{ path: string; signedUrl: string }> {
   const path = `${input.orgId}/${input.propostaId}.pdf`;
 
-  const { error: uploadErr } = await admin.storage
-    .from(BUCKET)
+  const { error: uploadErr } = await storageFrom(BUCKET, admin)
     .upload(path, input.buffer, { contentType: "application/pdf", upsert: true });
   if (uploadErr) throw new Error(`proposta_pdf_upload_failed: ${uploadErr.message}`);
 
-  const { data: signed, error: signedErr } = await admin.storage
-    .from(BUCKET)
+  const { data: signed, error: signedErr } = await storageFrom(BUCKET, admin)
     .createSignedUrl(path, 60 * 60 * 24 * 7); // 7 dias — tempo de a mensagem chegar e o canal baixar o arquivo
   if (signedErr || !signed) throw new Error(`proposta_pdf_signed_url_failed: ${signedErr?.message ?? "no_url"}`);
 

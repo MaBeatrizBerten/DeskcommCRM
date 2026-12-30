@@ -62,6 +62,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { marcaDaSaida } from "@/lib/branding/saida";
 import { perfilDaOrganizacao } from "@/lib/legal/perfil-do-pais";
 import { partesDoArquivoDoTitular } from "@/lib/lgpd/copia-do-titular";
+import { storageFrom } from "@/lib/storage";
 
 const MAX_ATTEMPTS = 3;
 const BUCKET = "lgpd-exports";
@@ -298,8 +299,7 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
       })(),
     );
 
-    const { error: jsonUploadErr } = await admin.storage
-      .from(BUCKET)
+    const { error: jsonUploadErr } = await storageFrom(BUCKET, admin)
       .upload(jsonPath, corpoDoJson, {
         contentType: "application/json",
         upsert: true,
@@ -308,8 +308,7 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
       throw new Error(`json_upload_failed: ${jsonUploadErr.message}`);
     }
 
-    const { error: pdfUploadErr } = await admin.storage
-      .from(BUCKET)
+    const { error: pdfUploadErr } = await storageFrom(BUCKET, admin)
       .upload(pdfPath, signResult.signed, {
         contentType: "application/pdf",
         upsert: true,
@@ -322,8 +321,7 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
     const expiresInSec = expiresHours() * 60 * 60;
     const expiresAt = new Date(Date.now() + expiresInSec * 1000);
 
-    const { data: signed, error: signedErr } = await admin.storage
-      .from(BUCKET)
+    const { data: signed, error: signedErr } = await storageFrom(BUCKET, admin)
       .createSignedUrl(pdfPath, expiresInSec);
     if (signedErr || !signed) {
       throw new Error(`signed_url_failed: ${signedErr?.message ?? "no_url"}`);
@@ -333,8 +331,7 @@ export async function processLgpdExport(event: EventRow): Promise<HandlerResult>
     // tinha link. Portugal passou a recebê-lo pelo art. 15.º, n.º 3 (#2340); o
     // Brasil, pela declaração completa da LGPD (art. 19, II — doc 103, A).
     // Mesma validade do PDF.
-    const { data: signedDados, error: signedDadosErr } = await admin.storage
-      .from(BUCKET)
+    const { data: signedDados, error: signedDadosErr } = await storageFrom(BUCKET, admin)
       .createSignedUrl(jsonPath, expiresInSec);
     if (signedDadosErr || !signedDados) {
       throw new Error(`signed_url_json_failed: ${signedDadosErr?.message ?? "no_url"}`);

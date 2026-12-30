@@ -29,6 +29,7 @@
 import { codigoCurto, codigoDeAutenticidade, type AlgoritmoDoCodigo, type DadosDoAtestado } from "@/lib/lgpd/atestado-de-anonimizacao";
 import { renderAtestadoPdf } from "@/lib/lgpd/atestado-renderer";
 import { signPdfPades } from "@/lib/lgpd/pades-signer";
+import { storageFrom } from "@/lib/storage";
 
 /** O mesmo bucket do relatório do art. 18, II — um lugar só para o que é do titular. */
 export const BUCKET_DO_ATESTADO = "lgpd-exports";
@@ -91,7 +92,7 @@ export async function emitirAtestadoDeAnonimizacao(
   // (`fn_arquivos_da_organizacao`, `name like org || '/%'`) e a policy de leitura
   // do bucket (`split_part(name, '/', 1)::uuid`) usam para achar o arquivo.
   const path = `${dados.organization_id}/${dados.request_id}/atestado.pdf`;
-  const { error } = await admin.storage.from(BUCKET_DO_ATESTADO).upload(path, assinado.signed, {
+  const { error } = await storageFrom(BUCKET_DO_ATESTADO, admin).upload(path, assinado.signed, {
     contentType: "application/pdf",
     // Regravar o mesmo caminho é o que torna a retomada do pedido idempotente
     // em vez de acumular `atestado(1).pdf` no bucket.

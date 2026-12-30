@@ -100,23 +100,12 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
     }
   }
 
-  const supabase = await createClient();
-
-  const {
-    data: { user },
-    error: authErr,
-  } = await supabase.auth.getUser();
-  if (identidadeIndisponivel(authErr)) {
-    return fail("auth_unavailable", "Authentication is temporarily unavailable.", 503, { requestId });
-  }
-  if (authErr || !user) {
-    return fail("unauthenticated", "Auth required.", 401, { requestId });
-  }
-
   const authUser = await loadAuthUser();
   if (!authUser) {
-    return fail("auth_unavailable", "Authentication is temporarily unavailable.", 503, { requestId });
+    return fail("unauthenticated", "Auth required.", 401, { requestId });
   }
+  const user = authUser;
+  const supabase = await createClient();
   const t = (texto: string) => traduzir(texto, authUser.idioma ?? "pt-BR");
   const ativa = await orgAtivaDaApi(authUser, requestId);
   if (!ativa.ok) return ativa.response;

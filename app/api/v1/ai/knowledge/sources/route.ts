@@ -36,6 +36,7 @@ import { BUCKET_DE_CONHECIMENTO } from "@/lib/ai/rag/ingest/documento";
 import { caminhoDaOrganizacao } from "@/lib/ai/knowledge/caminho-do-arquivo";
 import { IDIOMA_PADRAO } from "@/lib/i18n/idiomas";
 import { traduzir } from "@/lib/i18n/dicionario";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -274,8 +275,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   let metadata: Record<string, unknown> = { ...(input.source_metadata ?? {}) };
   if (tipo === "documento" && input.markdown_blob) {
     const blobPath = `${authz.organizationId}/${randomUUID()}.md`;
-    const { error: upErr } = await admin.storage
-      .from(BUCKET_DE_CONHECIMENTO)
+    const { error: upErr } = await storageFrom(BUCKET_DE_CONHECIMENTO, admin)
       .upload(blobPath, Buffer.from(input.markdown_blob, "utf8"), {
         contentType: "text/markdown",
         upsert: false,

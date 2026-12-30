@@ -35,6 +35,7 @@ import { tipoCanonico } from "@/lib/messaging/media/tipo-canonico";
 import { validateOutboundMedia } from "@/lib/messaging/media/upload-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -103,8 +104,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
 
   const storagePath = `${activeOrg.orgId}/${conversationId}/note-${randomUUID()}.${extFromMime(mime)}`;
   const admin = createAdminClient();
-  const { error: upErr } = await admin.storage
-    .from("internal-media")
+  const { error: upErr } = await storageFrom("internal-media", admin)
     .upload(storagePath, buffer, { contentType: mime, upsert: false });
   if (upErr) {
     console.error("[conversations.notes.media] upload failed", upErr.message);

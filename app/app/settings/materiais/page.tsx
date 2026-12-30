@@ -34,6 +34,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 import { MateriaisDaEmpresa, type AgenteDoMaterial, type MaterialDaEmpresa } from "./_client";
+import { storageFrom } from "@/lib/storage";
 
 export const metadata = { title: "Materiais da empresa" };
 export const dynamic = "force-dynamic";
@@ -111,8 +112,7 @@ export default async function MateriaisDaEmpresaPage() {
     .filter((c) => materialPertenceAOrganizacao(c, orgId));
   const urls = new Map<string, string>();
   if (caminhos.length > 0) {
-    const { data: assinadas } = await createAdminClient()
-      .storage.from(BUCKET_DOS_MATERIAIS)
+    const { data: assinadas } = await storageFrom(BUCKET_DOS_MATERIAIS)
       .createSignedUrls(caminhos, 3600);
     for (const a of assinadas ?? []) {
       if (a.path && a.signedUrl) urls.set(a.path, a.signedUrl);

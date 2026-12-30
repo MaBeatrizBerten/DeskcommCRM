@@ -11,6 +11,7 @@ import type { LeadContextMessage } from "@/lib/agent-engine/edge/crm/get-lead-co
 import { modelCapabilities } from "@/lib/agent-engine/edge/llm/capabilities";
 import { visaoEmVigor } from "@/lib/ai/pontos/capacidade-em-vigor";
 import { marcasDeVisaoDe } from "@/lib/ai/pontos/visao-da-organizacao";
+import { storageFrom } from "@/lib/storage";
 
 
 /**
@@ -140,7 +141,7 @@ export async function buildNativeMediaParts(args: BuildNativeMediaPartsArgs): Pr
         const isPdf = m.type === "document" && mime === "application/pdf" && caps.pdf;
         if (!isImage && !isPdf) continue;
 
-        const dl = await args.admin.storage.from("whatsapp-media").download(m.media_storage_path!);
+        const dl = await storageFrom("whatsapp-media", args.admin).download(m.media_storage_path!);
         if (dl.error || !dl.data) continue;
         // Buffer do Node (não Uint8Array cru) — mesmo shape que o derive worker usa
         // com sucesso; alguns adapters do AI SDK tratam Buffer e Uint8Array diferente.

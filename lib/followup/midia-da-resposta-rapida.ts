@@ -48,6 +48,7 @@ import {
   midiaPertenceAoTemplate,
   type MidiaDeTemplate,
 } from "@/lib/templates/midias";
+import { storageFrom } from "@/lib/storage";
 
 /**
  * 24 h — a mensagem pode ficar na fila do canal (ritmo, janela, número em
@@ -213,8 +214,7 @@ export function bolhasDoPasso(
  */
 export const assinadorDoStorage: AssinadorDeMidiaDaResposta = async (caminho) => {
   const { createAdminClient } = await import("@/lib/supabase/admin");
-  const { data, error } = await createAdminClient()
-    .storage.from(BUCKET_DAS_MIDIAS)
+  const { data, error } = await storageFrom(BUCKET_DAS_MIDIAS)
     .createSignedUrl(caminho, VALIDADE_DA_URL_DA_MIDIA_DA_RESPOSTA_RAPIDA_S);
   if (error) return null;
   return data?.signedUrl?.trim() || null;

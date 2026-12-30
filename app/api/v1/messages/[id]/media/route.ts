@@ -49,7 +49,9 @@ import {
 import { createAdminClient } from "@/lib/supabase/admin";
 import { nomeParaBaixar } from "@/lib/messaging/media/nome-para-baixar";
 import { fusoDaOrganizacao } from "@/lib/propostas/data-no-fuso";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { createClient } from "@/lib/supabase/server";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -259,7 +261,7 @@ async function responder(
     // attachment; filename=<nome>` em vez do basename canônico — é a última
     // milha do #2613, onde o nome já aparecia na tela e morria no arquivo salvo.
     const assinada = await assinarMidiaParaONavegador(
-      createAdminClient().storage.from("whatsapp-media"),
+      storageFrom("whatsapp-media", createAdminClient()),
       msg.media_storage_path,
       VALIDADE_DO_LINK_DE_MIDIA_S,
       { mime: msg.media_mime, nome: nomeDoArquivo, baixar },
@@ -342,8 +344,7 @@ async function converterParaTocar(
   let bytes: Buffer;
   try {
     if (msg.media_storage_path) {
-      const { data, error } = await createAdminClient()
-        .storage.from("whatsapp-media")
+      const { data, error } = await storageFrom("whatsapp-media", createAdminClient())
         .download(msg.media_storage_path);
       if (error || !data) throw new Error(error?.message ?? "download_vazio");
       bytes = Buffer.from(await data.arrayBuffer());
@@ -414,14 +415,10 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
     });
   }
 
-  // Ramo da sessão: byte a byte igual ao que a rota já fazia hoje.
+  // Ramo da sessão: valida cookie próprio via engine.
+  const user = (await getSessionFromServerCookies())?.user ?? null;
   const supabase = await createClient();
-
-  const {
-    data: { user },
-    error: authErr,
-  } = await supabase.auth.getUser();
-  if (authErr || !user) {
+  if (!user) {
     // #5466 — o PDF do Inbox no CELULAR.
     //
     // O cartão de documento abre a mídia em aba nova

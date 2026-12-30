@@ -3,11 +3,11 @@
 import { headers } from "next/headers";
 
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
-import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { audit, isServiceRoleConfigured } from "@/lib/audit";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { generateRecoveryCodes, hashRecoveryCode } from "@/lib/auth/recovery-codes";
-import { sessionAal } from "@/lib/auth/server";
+import { isMfaEnrolled, sessionAal } from "@/lib/auth/server";
 
 export type RegenerateRecoveryCodesResult =
   | { ok: true; recovery_codes: string[] }
@@ -18,20 +18,17 @@ export type RegenerateRecoveryCodesResult =
  * fresh codes. Plaintext returned ONCE — never persisted.
  */
 export async function regenerateRecoveryCodes(): Promise<RegenerateRecoveryCodesResult> {
-  const supabase = await createClient();
   const hdrs = await headers();
   const requestId = hdrs.get("x-request-id");
   const ip = ipDoCliente(hdrs);
   const userAgent = hdrs.get("user-agent") ?? null;
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
   if (!user) return { ok: false, error: "unauthenticated" };
 
   // Confirm user has a verified TOTP factor (regenerate is meaningless otherwise).
-  const { data: factors } = await supabase.auth.mfa.listFactors();
-  const hasFactor = factors?.totp?.some((f) => f.status === "verified");
+  const hasFactor = await isMfaEnrolled();
   if (!hasFactor) return { ok: false, error: "mfa_not_enrolled" };
 
   // Exige o código provado NESTA sessão (`aal2`), como desligar a verificação:

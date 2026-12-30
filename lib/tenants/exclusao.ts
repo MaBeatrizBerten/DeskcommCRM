@@ -85,6 +85,7 @@ import { BUCKET_DO_AVATAR_DO_PERFIL, PREFIXO_DO_AVATAR } from "@/lib/profile/ava
 import { desligarSessaoDeVozNoTransporte } from "@/lib/voice/desparear";
 import { getWacallsClient } from "@/lib/wacalls/client";
 import { decryptWebhookSecret } from "@/lib/webhooks/secrets";
+import { storageFrom } from "@/lib/storage";
 
 export type DesfechoExterno = "ok" | "falhou" | "nao_se_aplica";
 
@@ -290,7 +291,7 @@ async function limparArquivos(
     for (const [bucket, nomes] of porBucket) {
       for (let i = 0; i < nomes.length; i += LOTE_DO_STORAGE) {
         const lote = nomes.slice(i, i + LOTE_DO_STORAGE);
-        const { error: remErr } = await admin.storage.from(bucket).remove(lote);
+        const { error: remErr } = await storageFrom(bucket, admin).remove(lote);
         if (remErr) falhas += lote.length;
         else removidos += lote.length;
       }
@@ -308,7 +309,7 @@ async function limparArquivos(
  */
 async function apagarFotoDoPerfil(admin: SupabaseClient, userId: string): Promise<void> {
   const pasta = `${PREFIXO_DO_AVATAR}${userId}`;
-  const bucket = admin.storage.from(BUCKET_DO_AVATAR_DO_PERFIL);
+  const bucket = storageFrom(BUCKET_DO_AVATAR_DO_PERFIL, admin);
   const { data, error } = await bucket.list(pasta);
   const nomes = (data ?? []).map((o) => `${pasta}/${o.name}`);
   const { error: remErr } = nomes.length ? await bucket.remove(nomes) : { error: null };

@@ -17,6 +17,7 @@ import { logger } from "@/lib/logger";
 import { isLeadAttachmentPathOwnedBy } from "@/lib/messaging/media/upload-validation";
 import { MAX_MEDIA_BYTES, recusaDeAnexoGrande } from "@/lib/messaging/media/types";
 import { IDIOMA_PADRAO } from "@/lib/i18n/idiomas";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -227,8 +228,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   const admin = createAdminClient();
 
-  const { error: uploadError } = await admin.storage
-    .from(BUCKET)
+  const { error: uploadError } = await storageFrom(BUCKET, admin)
     .upload(storagePath, bytes, { contentType: file.type, upsert: false });
 
   if (uploadError) {
@@ -256,7 +256,7 @@ export async function POST(req: NextRequest, ctx: RouteCtx): Promise<Response> {
   if (insertError || !inserted) {
     logger.error("[leads/attachments] insert falhou", { detalhe: insertError?.message, requestId });
     // Tenta limpar o arquivo enviado para não deixar lixo no Storage
-    await admin.storage.from(BUCKET).remove([storagePath]).catch(() => null);
+    await storageFrom(BUCKET, admin).remove([storagePath]).catch(() => null);
     return fail("internal_error", t("Falha ao registrar anexo no banco de dados."), 500, { requestId });
   }
 
@@ -379,7 +379,7 @@ export async function DELETE(req: NextRequest, ctx: RouteCtx): Promise<Response>
   // Remove do Storage
   const admin = createAdminClient();
   if (anexo.storage_path) {
-    await admin.storage.from(BUCKET).remove([anexo.storage_path]).catch((e) => {
+    await storageFrom(BUCKET, admin).remove([anexo.storage_path]).catch((e) => {
       logger.warn("[leads/attachments] falha ao apagar do storage", { path: anexo.storage_path, erro: e?.message });
     });
   }

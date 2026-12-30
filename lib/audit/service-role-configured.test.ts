@@ -1,11 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { env } from "@/lib/env";
 import { isServiceRoleConfigured } from "./index";
 
 vi.mock("@/lib/env", () => ({
-  env: { SUPABASE_SERVICE_ROLE_KEY: "" },
+  env: {
+    SUPABASE_SERVICE_ROLE_KEY: "",
+    POSTGREST_URL: "",
+    AUTH_JWT_SECRET: "",
+  },
 }));
+
+beforeEach(() => {
+  env.SUPABASE_SERVICE_ROLE_KEY = "";
+  env.POSTGREST_URL = "";
+  env.AUTH_JWT_SECRET = "";
+  vi.stubEnv("AUTH_JWT_SECRET", "");
+});
 
 /**
  * O Supabase emite service role key em dois formatos reais: o JWT legado
@@ -40,6 +51,24 @@ describe("isServiceRoleConfigured — presença de chave, não comprimento", () 
 
   it("marcador de placeholder → false", () => {
     env.SUPABASE_SERVICE_ROLE_KEY = "PLACEHOLDER_SUPABASE_SERVICE_ROLE_KEY";
+    expect(isServiceRoleConfigured()).toBe(false);
+  });
+
+  it("POSTGREST_URL + AUTH_JWT_SECRET (>= 32 chars) → true mesmo sem chave Supabase", () => {
+    env.POSTGREST_URL = "http://postgrest.internal:3000";
+    env.AUTH_JWT_SECRET = "segredo-hs256-com-mais-de-32-caracteres-aqui";
+    expect(isServiceRoleConfigured()).toBe(true);
+  });
+
+  it("POSTGREST_URL + AUTH_JWT_SECRET curto (< 32 chars) → false", () => {
+    env.POSTGREST_URL = "http://postgrest.internal:3000";
+    env.AUTH_JWT_SECRET = "curto";
+    expect(isServiceRoleConfigured()).toBe(false);
+  });
+
+  it("AUTH_JWT_SECRET válido sem POSTGREST_URL → false", () => {
+    env.POSTGREST_URL = "";
+    env.AUTH_JWT_SECRET = "segredo-hs256-com-mais-de-32-caracteres-aqui";
     expect(isServiceRoleConfigured()).toBe(false);
   });
 });

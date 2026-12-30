@@ -29,6 +29,7 @@ import {
   type TipoDeSom,
 } from "@/lib/notifications/sons-da-org";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -94,7 +95,7 @@ export async function GET(req: NextRequest): Promise<Response> {
   for (const tipo of TIPOS_DE_SOM) {
     const caminho = sons[tipo];
     if (!caminho) continue;
-    const { data } = await createAdminClient().storage.from(BUCKET_DOS_SONS).createSignedUrl(caminho, VALIDADE_SEGUNDOS);
+    const { data } = await storageFrom(BUCKET_DOS_SONS).createSignedUrl(caminho, VALIDADE_SEGUNDOS);
     urls[tipo] = data?.signedUrl ?? null;
   }
   return ok(urls, { requestId });
@@ -141,8 +142,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const caminho = `${orgId}/${tipo}-${randomUUID()}.${extensaoDoAudio(tipoReal)}`;
   const admin = createAdminClient();
-  const { error: erroUp } = await admin.storage
-    .from(BUCKET_DOS_SONS)
+  const { error: erroUp } = await storageFrom(BUCKET_DOS_SONS, admin)
     .upload(caminho, Buffer.from(bytes), { contentType: tipoReal, upsert: false });
   if (erroUp) {
     logger.error("[settings/sons] upload falhou", { detail: erroUp.message, requestId });
@@ -152,12 +152,12 @@ export async function POST(req: NextRequest): Promise<Response> {
   const { settings, sons } = atual;
   const anterior = sons[tipo];
   if (!(await gravarSons(orgId, settings, { ...sons, [tipo]: caminho }))) {
-    await admin.storage.from(BUCKET_DOS_SONS).remove([caminho]);
+    await storageFrom(BUCKET_DOS_SONS, admin).remove([caminho]);
     return fail("internal_error", t("Erro ao salvar o som."), 500, { requestId });
   }
   // O arquivo anterior sai DEPOIS de o novo estar gravado: falhar aqui deixa um
   // órfão pequeno, nunca um aviso sem som.
-  if (anterior) await admin.storage.from(BUCKET_DOS_SONS).remove([anterior]);
+  if (anterior) await storageFrom(BUCKET_DOS_SONS, admin).remove([anterior]);
 
   void audit({
     action: "settings.notification_sound_updated",
@@ -196,7 +196,7 @@ export async function DELETE(req: NextRequest): Promise<Response> {
   if (!(await gravarSons(orgId, settings, resto))) {
     return fail("internal_error", t("Erro ao salvar o som."), 500, { requestId });
   }
-  if (caminho) await createAdminClient().storage.from(BUCKET_DOS_SONS).remove([caminho]);
+  if (caminho) await storageFrom(BUCKET_DOS_SONS).remove([caminho]);
 
   void audit({
     action: "settings.notification_sound_removed",

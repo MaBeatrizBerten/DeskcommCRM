@@ -13,6 +13,7 @@ import {
   type ProfileInput,
 } from "@/lib/schemas/settings";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
 import { resolveActiveOrg, loadAuthUser } from "@/lib/auth/server";
 
 export type UpdateProfileResult =
@@ -34,7 +35,8 @@ export async function updateProfile(input: ProfileInput): Promise<UpdateProfileR
   const ip = ipDoCliente(hdrs);
   const userAgent = hdrs.get("user-agent") ?? null;
 
-  const { error } = await supabase.auth.updateUser({
+  const res = await updateUserMetadata({
+    userId: authUser.id,
     data: {
       full_name: parsed.data.full_name ?? null,
       // `null` é o que faz a cadeia seguir para a organização: o resolvedor
@@ -46,10 +48,9 @@ export async function updateProfile(input: ProfileInput): Promise<UpdateProfileR
   });
   // #3696: o `getUser` vai para o cache curto; outra sessão da pessoa leria o metadata velho.
   invalidarUsuario(authUser.id);
-  if (error) {
-    // #3747: `auth.updateUser` devolve erro SEM `code` — o mapeador reconhece a
-    // sessão vencida pelo texto e o resto cai na genérica. O cru vai para o log.
-    return respostaParaOperador(error, {
+  if (!res.ok) {
+    // #3747: o mapeador reconhece sessão vencida pelo texto e o resto cai na genérica.
+    return respostaParaOperador({ message: res.error ?? "update_failed" }, {
       contexto: "[perfil] falha ao gravar os dados do usuário",
       idioma: authUser.idioma,
     });

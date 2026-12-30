@@ -31,6 +31,7 @@ import { BUCKET_DA_MIDIA_DA_CAMPANHA } from "@/lib/prospecting/midia-da-abordage
 import { PASTA_DA_MIDIA_DA_CAMPANHA } from "@/lib/campanhas/midia";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { requireSupportWrite } from "@/lib/impersonate/support";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -93,8 +94,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const { midia } = descrito;
   const admin = createAdminClient();
-  const { error } = await admin.storage
-    .from(BUCKET_DA_MIDIA_DA_CAMPANHA)
+  const { error } = await storageFrom(BUCKET_DA_MIDIA_DA_CAMPANHA, admin)
     .upload(midia.storage_path, Buffer.from(bytes), {
       contentType: midia.media_mime,
       upsert: false,

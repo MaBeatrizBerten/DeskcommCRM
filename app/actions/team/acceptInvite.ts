@@ -14,6 +14,7 @@ import { permanentAccessError, readSupportContext } from "@/lib/impersonate/supp
 import { redirect } from "next/navigation";
 
 import { aplicarConvite } from "@/lib/auth/aplicar-convite";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { verifyInviteToken } from "@/lib/auth/invite-token";
 import { bloqueioProgressivoDeConta, registrarFalhaNaRegua } from "@/lib/auth/rate-limit";
 import { createClient } from "@/lib/supabase/server";
@@ -44,12 +45,11 @@ export async function acceptInviteAction(token: string): Promise<AcceptInviteRes
   const bloqueio = await bloqueioProgressivoDeConta(payload.email);
   if (bloqueio.bloqueado) return { ok: false, error: "rate_limited" };
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
   if (!user) return { ok: false, error: "not_authenticated" };
 
+  const supabase = await createClient();
   if (permanentAccessError(await readSupportContext(supabase)))
     return {
       ok: false,
