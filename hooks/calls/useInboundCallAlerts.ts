@@ -8,6 +8,7 @@ import { phoneForDisplay } from "@/lib/channels/phone-variants";
 import { rotuloDoContato, SEM_NOME } from "@/lib/contacts/rotulo-do-contato";
 import { entregarAviso } from "@/lib/notifications/deliver";
 import { canalLigado } from "@/lib/notifications/prefs";
+import { isSupabaseRealtimeConfigured } from "@/lib/realtime/config";
 import { createClient } from "@/lib/supabase/browser";
 
 /** postgres_changes entrega `{ new }`; alguns mocks aninham em `payload`. */
@@ -39,7 +40,13 @@ export function deveAvisarChamadaEntrante(row: Record<string, unknown>): boolean
 /** Nome de verdade, ou null quando rotuloDoContato só teria pra oferecer o próprio número/"Sem nome". */
 async function callerName(contactId: string | null, fromNumber: string): Promise<string | null> {
   if (!contactId) return null;
-  const supabase = createClient();
+  if (!isSupabaseRealtimeConfigured()) return null;
+  let supabase: ReturnType<typeof createClient>;
+  try {
+    supabase = createClient();
+  } catch {
+    return null;
+  }
   const { data } = await supabase
     .from("contacts")
     .select("display_name, name")

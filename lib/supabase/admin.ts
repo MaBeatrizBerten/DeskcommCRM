@@ -55,17 +55,30 @@ async function resolveAdminPostgrestJwt(postgrestAtivo: boolean): Promise<string
   return token;
 }
 
+const STANDALONE_POSTGREST_BASE = "http://postgrest.internal.invalid";
+const STANDALONE_POSTGREST_KEY = "standalone-postgrest";
+
 export function createAdminClient(): SupabaseClient {
   if (_admin) return _admin;
 
   const postgrestUrl = urlDoPostgrestNoServidor(env.POSTGREST_URL);
+  const urlPublica = (env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const serviceKey = (env.SUPABASE_SERVICE_ROLE_KEY || "").trim();
+  const baseUrl = urlPublica || (postgrestUrl ? STANDALONE_POSTGREST_BASE : "");
+  const key = serviceKey || (postgrestUrl ? STANDALONE_POSTGREST_KEY : "");
+
+  if (!baseUrl || !key) {
+    throw new Error(
+      "Configuração admin REST ausente: defina POSTGREST_URL + AUTH_JWT_SECRET ou NEXT_PUBLIC_SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY.",
+    );
+  }
 
   _admin = createSupabaseClient(
     // #1082: base na URL pública (origem dos links que este client gera) e o
     // endereço interno só no transporte, no `global.fetch` — mesma regra de
     // `lib/supabase/server.ts`.
-    env.NEXT_PUBLIC_SUPABASE_URL,
-    env.SUPABASE_SERVICE_ROLE_KEY,
+    baseUrl,
+    key,
     {
       auth: {
         autoRefreshToken: false,
@@ -75,7 +88,7 @@ export function createAdminClient(): SupabaseClient {
       global: {
         fetch: fetchDoServidor(
           urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL),
-          env.NEXT_PUBLIC_SUPABASE_URL,
+          baseUrl,
           {
             postgrestUrl,
             resolvePostgrestAuth: () => resolveAdminPostgrestJwt(Boolean(postgrestUrl)),

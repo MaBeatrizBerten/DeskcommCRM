@@ -5,7 +5,7 @@
  * O "e-mail do tenant" não é coluna de `organizations` (a única ali é
  * `dpo_email`, o encarregado LGPD): é o e-mail com que cada membro entra, e ele
  * mora só em `auth.users`. Por isso a lista junta `user_organizations` (papel,
- * situação do vínculo) com o GoTrue (e-mail, último acesso) — é daqui que a tela
+ * situação do vínculo) com `auth.users` via `adminAuth` (e-mail, último acesso) — é daqui que a tela
  * oferece a troca de e-mail de quem se cadastrou com o endereço errado.
  */
 import { type NextRequest } from "next/server";

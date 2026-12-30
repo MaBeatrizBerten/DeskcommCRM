@@ -11,12 +11,12 @@
  * ## Por que o nome não sai do client do request
  *
  * No MCP o `ctx.supabase` já é `createAdminClient()` (por isso existe
- * `nomesDosAtendentesCom`, que recebe o client). A rota de conversas usa o client do REQUEST (anon key + JWT do usuário), e
- * `supabase.auth.admin.getUserById` fala com o endpoint admin do GoTrue, que
- * responde **403 `not_admin`** para esse token. Medido: o supabase-js **não
- * lança** nesse caso — devolve `{ data: { user: null }, error }` —, então o
- * `catch` do helper nem dispara e a função entrega `null` para TODOS os nomes,
- * calada. Seria um badge que nunca mostra nome, sem nenhum erro em lugar nenhum.
+ * `nomesDosAtendentesCom`, que recebe o client). A rota de conversas usa o client do REQUEST (JWT do usuário), e
+ * uma chamada admin legada a `getUserById` no GoTrue respondia **403 `not_admin`**
+ * para esse token. Medido: o supabase-js **não lança** nesse caso — devolve
+ * `{ data: { user: null }, error }` —, então o `catch` do helper nem dispara e a
+ * função entrega `null` para TODOS os nomes, calada. Seria um badge que nunca
+ * mostra nome, sem nenhum erro em lugar nenhum.
  *
  * ## E por que o client dos DADOS não muda
  *
@@ -54,8 +54,8 @@ import { createAdminClient } from "@/lib/supabase/admin";
 /**
  * Custo: **uma consulta ao banco** (`public.fn_nomes_dos_membros`, migration
  * 9314), não mais uma requisição HTTP por id único. Antes desta fatia o caminho
- * fazia `auth.admin.getUserById` uma vez por pessoa (~60ms para 1, ~350ms para
- * 10, ~1,2s para 50, medidos em 127.0.0.1 contra o GoTrue local) só para ler um
+ * fazia uma leitura HTTP por pessoa no endpoint admin legado (~60ms para 1, ~350ms para
+ * 10, ~1,2s para 50, medidos em 127.0.0.1 contra o auth local) só para ler um
  * `full_name` que já está no banco.
  */
 export async function nomesDosAtendentes(

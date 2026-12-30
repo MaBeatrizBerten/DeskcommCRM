@@ -39,7 +39,7 @@
  *   4. Os arquivos no Storage (prefixo `<org>/` em todos os buckets) pela API
  *      — apagar `storage.objects` direto deixaria o arquivo no disco. O
  *      inventário vem em páginas (o PostgREST corta em 1000 linhas sem avisar).
- *   5. Os logins que pertenciam só a esta organização, pelo GoTrue (limpa
+ *   5. Os logins que pertenciam só a esta organização, via `adminAuth.deleteUser` (limpa
  *      sessões, fatores e identidades). Quem o banco ainda referencia fica, e
  *      isso é registrado — não é erro. Com o login sai a foto do perfil
  *      (`profile-avatars/perfil/<id>/`, #6002): ela é da PESSOA, não da
@@ -305,7 +305,7 @@ async function limparArquivos(
 /**
  * A foto do perfil de quem perdeu o login. Best-effort como o passo 4: uma
  * falha fica no log e não desfaz a exclusão. Só depois do `deleteUser` — quem
- * o GoTrue manteve continua usando a foto.
+ * o motor de auth manteve continua usando a foto.
  */
 async function apagarFotoDoPerfil(admin: SupabaseClient, userId: string): Promise<void> {
   const pasta = `${PREFIXO_DO_AVATAR}${userId}`;

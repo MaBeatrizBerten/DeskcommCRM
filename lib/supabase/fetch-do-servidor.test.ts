@@ -33,6 +33,10 @@ const V = vi.hoisted(() => ({
   JWT_SECRET: "segredo-super-forte-com-pelo-menos-32-chars",
   APP: "https://crm.exemplo.com",
   cookies: [] as Array<{ name: string; value: string }>,
+  envPublica: "https://abcxyz.supabase.co",
+  envInterna: "http://kong:8000",
+  envAnonKey: "anon-key-de-teste",
+  envServiceKey: "service-role-de-teste",
   envPostgrest: "",
   envJwtSecret: "",
 }));
@@ -40,10 +44,10 @@ const V = vi.hoisted(() => ({
 vi.mock("@/lib/env", () => ({
   env: {
     get NEXT_PUBLIC_SUPABASE_URL() {
-      return V.PUBLICA;
+      return V.envPublica;
     },
     get SUPABASE_SERVER_URL() {
-      return V.INTERNA;
+      return V.envInterna;
     },
     get POSTGREST_URL() {
       return V.envPostgrest;
@@ -51,8 +55,12 @@ vi.mock("@/lib/env", () => ({
     get AUTH_JWT_SECRET() {
       return V.envJwtSecret;
     },
-    NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-key-de-teste",
-    SUPABASE_SERVICE_ROLE_KEY: "service-role-de-teste",
+    get NEXT_PUBLIC_SUPABASE_ANON_KEY() {
+      return V.envAnonKey;
+    },
+    get SUPABASE_SERVICE_ROLE_KEY() {
+      return V.envServiceKey;
+    },
     NEXT_PUBLIC_APP_URL: V.APP,
   },
 }));
@@ -91,6 +99,10 @@ beforeEach(() => {
   destinos.length = 0;
   requisicoes.length = 0;
   V.cookies = [];
+  V.envPublica = V.PUBLICA;
+  V.envInterna = V.INTERNA;
+  V.envAnonKey = "anon-key-de-teste";
+  V.envServiceKey = "service-role-de-teste";
   V.envPostgrest = "";
   V.envJwtSecret = "";
   __resetAdminClientForTests();
@@ -270,5 +282,27 @@ describe("ponte PostgREST interna (POSTGREST_URL)", () => {
     const admin = createAdminClient();
     await admin.from("organizations").select("id");
     expect(requisicoes[1]?.url).toBe(`${V.INTERNA}/rest/v1/organizations?select=id`);
+  });
+
+  it("modo standalone (envs do Supabase vazias + POSTGREST_URL ativo) funciona em server.ts e admin.ts", async () => {
+    V.envPostgrest = V.POSTGREST;
+    V.envJwtSecret = V.JWT_SECRET;
+    V.envPublica = "";
+    V.envInterna = "";
+    V.envAnonKey = "";
+    V.envServiceKey = "";
+    V.cookies = [{ name: ACCESS_COOKIE_NAME, value: "jwt-standalone" }];
+
+    const cliente = await createClientDeServidor();
+    await cliente.from("organizations").select("id");
+    expect(requisicoes[0]?.url).toBe(`${V.POSTGREST}/organizations?select=id`);
+    expect(requisicoes[0]?.headers.get("authorization")).toBe("Bearer jwt-standalone");
+    expect(requisicoes[0]?.headers.get("apikey")).toBeNull();
+
+    const admin = createAdminClient();
+    await admin.from("organizations").select("id");
+    expect(requisicoes[1]?.url).toBe(`${V.POSTGREST}/organizations?select=id`);
+    expect(requisicoes[1]?.headers.get("apikey")).toBeNull();
+    expect(requisicoes[1]?.headers.get("authorization")?.startsWith("Bearer ")).toBe(true);
   });
 });

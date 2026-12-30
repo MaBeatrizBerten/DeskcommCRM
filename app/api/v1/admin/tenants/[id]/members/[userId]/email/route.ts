@@ -7,12 +7,12 @@
  * contato. O e-mail NÃO é imutável — mas ele é o identificador de login, e por
  * isso a troca passa por todas as dependências:
  *
- *  - AUTENTICAÇÃO: o e-mail mora em `auth.users` (GoTrue). A troca é pela API
- *    admin com `email_confirm: true` — sem ela, o GoTrue exigiria confirmar no
+ *  - AUTENTICAÇÃO: o e-mail mora em `auth.users`. A troca é feita via `adminAuth`
+ *    com `email_confirm: true` — sem ela, seria exigida confirmação no
  *    endereço NOVO, e numa instalação sem SMTP (o estado de um primeiro deploy)
  *    esse e-mail nunca sai: a troca ficaria pendente para sempre. Quem confirma
  *    aqui é o admin da plataforma, com MFA, e o ato fica auditado.
- *  - UNICIDADE: o GoTrue recusa e-mail já usado por outro login — em QUALQUER
+ *  - UNICIDADE: o banco (`auth.users`) recusa e-mail já usado por outro login — em QUALQUER
  *    organização desta instalação —, e a recusa vira 409 com mensagem clara.
  *  - LOGIN / RECUPERAÇÃO DE SENHA / CÓDIGOS DE RECUPERAÇÃO: todos procuram a
  *    pessoa pelo e-mail em `auth.users` na hora (`useRecoveryCode`,
@@ -32,9 +32,9 @@
  *      o admin escolheu na URL. Com o nome da pessoa e a data — NUNCA um
  *      endereço (a Central é lida por toda a empresa). O tenant do path também
  *      precisa ser um desses: vínculo revogado é 404, para que a empresa avisada
- *      não seja uma em que a pessoa já não está. Gravados ANTES do GoTrue: se
- *      os avisos não gravam, nada é trocado (falha fechada na ação); se o
- *      GoTrue recusar depois, os avisos recém-criados são desfeitos.
+ *      não seja uma em que a pessoa já não está. Gravados ANTES da troca em
+ *      `auth.users`: se os avisos não gravam, nada é trocado (falha fechada na
+ *      ação); se `adminAuth` recusar depois, os avisos recém-criados são desfeitos.
  *  (b) O ENDEREÇO ANTIGO FICA SABENDO. Depois da troca, um e-mail à caixa
  *      anterior, com a marca da instalação (`marcaDaSaida`) e sem o endereço
  *      novo. Falha ABERTA: sem envio configurado (o estado de um primeiro
@@ -195,7 +195,7 @@ export async function PATCH(
     idioma: idiomaDe.get(orgId) ?? normalizarIdioma(null),
   }));
 
-  // (a) A Central ANTES do GoTrue: troca invisível para a empresa não acontece.
+  // (a) A Central ANTES da troca em auth.users: troca invisível para a empresa não acontece.
   const fusoDaOrg = fusoDe.get(id) ?? null;
   const { data: itens, error: centralErr } = await admin
     .from("agent_inbox_items")

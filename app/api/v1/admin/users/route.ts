@@ -83,7 +83,7 @@ export async function GET(req: NextRequest) {
   // um dos schemas expostos ao PostgREST (`supabase/config.toml` expõe `public`,
   // `storage` e `graphql_public`), então qualquer `.schema("auth")` responde
   // PGRST106 "Invalid schema: auth" mesmo com service role. O vínculo vem do
-  // PostgREST; email, nome e último login vêm do GoTrue (Auth Admin API).
+  // PostgREST; email, nome e último login vêm do motor de auth próprio (`adminAuth`).
 
   // Step 1: query user_organizations + organizations
   type UoRow = {
@@ -239,7 +239,7 @@ export async function GET(req: NextRequest) {
   let joined: JoinedRow[] = (uoRows as unknown as UoRow[]).flatMap((uo) => {
     const u = authMap.get(uo.user_id);
     // Chegar aqui sem usuário só é possível depois de o diretório inteiro ter
-    // sido varrido com sucesso (erro do GoTrue já abortou lá em cima): é um
+    // sido varrido com sucesso (erro de `adminAuth` já abortou lá em cima): é um
     // vínculo apontando para usuário removido do Auth, e some da lista.
     if (!u) return [];
     const org = uo.organizations;

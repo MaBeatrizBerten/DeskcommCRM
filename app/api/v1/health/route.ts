@@ -60,7 +60,7 @@ import {
   type CausaDoSupabase,
 } from "@/lib/net/causa-do-supabase";
 import { validarConfigRedisRest } from "@/lib/redis-config";
-import { urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
+import { urlDoPostgrestNoServidor, urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
 import { comIdDaRequisicao } from "@/lib/api/wrappers";
 
 export const dynamic = "force-dynamic";
@@ -172,37 +172,27 @@ async function checkSupabase(): Promise<Check> {
   // não ao público: com `SUPABASE_SERVER_URL` (#1082) preenchida, uma instalação
   // com Kong privado não tem REST publicado — a URL pública daria `down` com o
   // CRM inteiro funcionando ao lado. Sem a variável, é a pública, como sempre.
-  const url = urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL);
+  const supabaseUrl = urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL);
+  const postgrestUrl = urlDoPostgrestNoServidor(env.POSTGREST_URL);
+  const standalonePostgrest = Boolean(postgrestUrl && !supabaseUrl);
+  const url = standalonePostgrest ? postgrestUrl : supabaseUrl;
   try {
     // Ping leve via REST com anon key — não precisa de service_role pra health check.
     // Se chegar 200 (JSON) ou 401/403, conexão e API key estão OK.
     const key = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+    const pingHeaders: Record<string, string> = {
+      "Accept-Profile": "public",
+    };
+    if (!standalonePostgrest && key) {
+      pingHeaders.apikey = key;
+      pingHeaders.Authorization = `Bearer ${key}`;
+    }
+    const endpoint = standalonePostgrest
+      ? `${postgrestUrl}/organizations?select=id&limit=1`
+      : `${url}/rest/v1/organizations?select=id&limit=1`;
     const res = await withTimeout(
-      fetch(`${url}/rest/v1/organizations?select=id&limit=1`, {
-        headers: {
-          apikey: key,
-          Authorization: `Bearer ${key}`,
-          // O SCHEMA VAI EXPLÍCITO, como o resto do app faz.
-          //
-          // Este `fetch` é cru, então ele cai no schema DEFAULT do PostgREST —
-          // o primeiro da lista "Exposed schemas" do projeto. Que esse default
-          // seja `public` é costume de projeto novo, não garantia do Supabase:
-          // num projeto que já servia outra aplicação (schema próprio primeiro
-          // na lista), o ping procurava `<outro>.organizations`, levava
-          // `404 PGRST205` e o check declarava o banco `down` — com o CRM
-          // atendendo normalmente ao lado.
-          //
-          // Não é falso alarme de menos importância: `update.sh` termina em
-          // `wait_app_healthy`, e sair diferente de zero é o sinal que o
-          // `agent.sh` usa para REVERTER a imagem. Uma atualização boa era
-          // desfeita por uma configuração de painel que o CRM não controla.
-          //
-          // Nenhum client do CRM declara `db.schema` (`lib/supabase/*.ts`), e o
-          // default do supabase-js é `public` — então é `public` que o app
-          // usa de verdade, e é o que esta sonda tem de perguntar para estar
-          // medindo o mesmo banco que o app enxerga.
-          "Accept-Profile": "public",
-        },
+      fetch(endpoint, {
+        headers: pingHeaders,
         cache: "no-store",
         // O REDIRECT NÃO É SEGUIDO, e é o que separa "o banco respondeu" de
         // "quem respondeu foi outra coisa".

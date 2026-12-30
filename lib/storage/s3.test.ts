@@ -113,6 +113,35 @@ describe("lib/storage/s3", () => {
     expect(res.data?.map((i) => i.name)).toEqual(["sub", "foto&1.png"]);
   });
 
+  it("list pagina com ContinuationToken e aceita prefixo de namespace XML", async () => {
+    const page1 = `<?xml version="1.0" encoding="UTF-8"?>
+<s3:ListBucketResult xmlns:s3="http://s3.amazonaws.com/doc/2006-03-01/">
+  <s3:IsTruncated>true</s3:IsTruncated>
+  <s3:NextContinuationToken>tok-2</s3:NextContinuationToken>
+  <s3:CommonPrefixes><s3:Prefix>avatars/u1/dir/</s3:Prefix></s3:CommonPrefixes>
+  <s3:Contents><s3:Key>avatars/u1/a.png</s3:Key><s3:Size>10</s3:Size></s3:Contents>
+</s3:ListBucketResult>`;
+    const page2 = `<?xml version="1.0" encoding="UTF-8"?>
+<s3:ListBucketResult xmlns:s3="http://s3.amazonaws.com/doc/2006-03-01/">
+  <s3:IsTruncated>false</s3:IsTruncated>
+  <s3:Contents><s3:Key>avatars/u1/b.png</s3:Key><s3:Size>20</s3:Size></s3:Contents>
+</s3:ListBucketResult>`;
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(page1, { status: 200 }))
+      .mockResolvedValueOnce(new Response(page2, { status: 200 }));
+
+    const bucket = createS3Bucket("avatars", BASE_CONFIG);
+    const res = await bucket.list("u1", { offset: 1, limit: 2 });
+
+    expect(res.error).toBeNull();
+    expect(res.data?.map((i) => i.name)).toEqual(["a.png", "b.png"]);
+    expect(res.data?.[1]?.metadata).toEqual({ size: 20 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const secondUrl = new URL(String(fetchMock.mock.calls[1]?.[0]));
+    expect(secondUrl.searchParams.get("continuation-token")).toBe("tok-2");
+  });
+
   it("copy suporta destinationBucket diferente", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("", { status: 200 }));
     const bucket = createS3Bucket("materiais", BASE_CONFIG);

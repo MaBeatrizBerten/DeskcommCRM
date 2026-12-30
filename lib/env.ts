@@ -34,8 +34,6 @@ const required = (name: string) =>
     ? z.string().min(1, `${name} é obrigatória em produção`)
     : z.string().default("");
 
-const requiredAlways = (name: string) => z.string().min(1, `${name} é obrigatória`);
-
 /**
  * Knob de retenção em dias: NUNCA derruba o app.
  *
@@ -94,10 +92,11 @@ const schema = z.object({
   // Node
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 
-  // Supabase — obrigatórias sempre (até pra dev local)
-  NEXT_PUBLIC_SUPABASE_URL: requiredAlways("NEXT_PUBLIC_SUPABASE_URL").url(),
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: requiredAlways("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
-  SUPABASE_SERVICE_ROLE_KEY: requiredAlways("SUPABASE_SERVICE_ROLE_KEY"),
+  // Supabase — opcionais na transição para modo standalone (Postgres + PostgREST + Storage S3/local).
+  // `z.string()` cru (nunca `.url()` nem `required()`), pela mesma doutrina de `SUPABASE_SERVER_URL`.
+  NEXT_PUBLIC_SUPABASE_URL: z.string().optional().default(""),
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional().default(""),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(""),
   /**
    * Endereço do Supabase PARA O SERVIDOR, e só para ele (issue #1082).
    *
@@ -206,12 +205,17 @@ const schema = z.object({
   POSTGREST_URL: z.string().optional().default(""),
   // Segredo HS256 do módulo de autenticação próprio (mín. 32 chars).
   AUTH_JWT_SECRET: isProd
-    ? z.string().min(32, "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção")
+    ? z
+        .string()
+        .refine(
+          (v) => v.trim().length >= 32,
+          "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção",
+        )
     : z
         .string()
         .default("")
         .refine(
-          (v) => v === "" || v.length >= 32,
+          (v) => v.trim() === "" || v.trim().length >= 32,
           "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres quando definido",
         ),
   /**
@@ -805,6 +809,50 @@ const schema = z.object({
   STORAGE_S3_SECRET_ACCESS_KEY: z.string().optional().default(""),
   STORAGE_S3_FORCE_PATH_STYLE: z.string().optional().default(""),
   STORAGE_LOCAL_DIR: z.string().optional().default(""),
+}).superRefine((data, ctx) => {
+  if (!isProd) return;
+  const postgrestRaw = data.POSTGREST_URL.trim();
+  if (!postgrestRaw) return;
+
+  let parsedUrl: URL | null = null;
+  try {
+    parsedUrl = new URL(postgrestRaw);
+  } catch {
+    parsedUrl = null;
+  }
+  if (
+    !parsedUrl ||
+    (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
+    !parsedUrl.hostname ||
+    parsedUrl.username ||
+    parsedUrl.password ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["POSTGREST_URL"],
+      message:
+        "POSTGREST_URL inválida em produção (use http(s):// sem credenciais, query ou fragmento)",
+    });
+  }
+
+  if (!data.DATABASE_URL.trim() && !data.SUPABASE_DB_URL.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["DATABASE_URL"],
+      message: "DATABASE_URL (ou SUPABASE_DB_URL) é obrigatória em produção com POSTGREST_URL ativo",
+    });
+  }
+
+  if (data.AUTH_JWT_SECRET.trim().length < 32) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["AUTH_JWT_SECRET"],
+      message:
+        "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção com POSTGREST_URL ativo",
+    });
+  }
 });
 
 const rawEnv: Record<string, string | undefined> = { ...process.env };

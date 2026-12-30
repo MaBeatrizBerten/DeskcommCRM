@@ -19,7 +19,7 @@ import type { NextRequest } from "next/server";
  *    da empresa numa instalação de UMA empresa. Com várias empresas, o admin
  *    de empresa continua com o convite — a conta criada aqui é da instalação
  *    inteira. Limite de tentativas por organização antes de qualquer escrita.
- * 1. `admin.auth.admin.createUser` com a senha que o SERVIDOR gerou
+ * 1. `adminAuth.createUser` com a senha que o SERVIDOR gerou
  *    (`gerarSenhaProvisoria`), `email_confirm: true`
  *    (a conta nasce confirmada: quem provou quem é foi o administrador, e não
  *    há e-mail para confirmar) e `user_metadata.full_name`.
@@ -47,7 +47,7 @@ import type { NextRequest } from "next/server";
  *
  * ─── A senha em repouso e no log ────────────────────────────────────────────
  *
- * A senha nasce aqui, vai para o GoTrue e para a resposta desta requisição — e
+ * A senha nasce aqui, vai para o motor de auth próprio (`auth.users`) e para a resposta desta requisição — e
  * só: não é logada, não entra em audit (metadata leva e-mail e papel, nunca a
  * senha). A troca no primeiro acesso é o que a tira de circulação.
  */
@@ -84,7 +84,7 @@ const JANELA_SEGUNDOS = 3600;
 const FALHA_AO_CRIAR =
   "Não foi possível criar a conta. Se a pessoa já usa esta instalação, convide-a por e-mail.";
 
-/** O GoTrue responde este texto quando o e-mail já tem conta. */
+/** Padrões de erro devolvidos quando o e-mail já tem conta em `auth.users`. */
 function jaExisteConta(message: string | undefined): boolean {
   return /already\s+(been\s+)?registered|already\s+exists|email\s+exists/i.test(message ?? "");
 }

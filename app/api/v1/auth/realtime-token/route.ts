@@ -12,9 +12,11 @@
  * access_token, em memória, para o cliente autenticar o WebSocket — nunca
  * gravado em storage, e some no reload.
  *
- * NÃO ESTENDA ESTE ENDPOINT. Ele existe para UM consumidor: o socket do
- * Realtime. Precisa de token no browser para outra coisa? A resposta certa é
- * rota de API no servidor, não mais um campo aqui — senão a exceção vira porta.
+ * NÃO ESTENDA ESTE ENDPOINT. Ele existe para UM consumidor: o adapter opcional
+ * de transição do WebSocket do Supabase Realtime. Em modo standalone (sem
+ * `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY`), o browser usa
+ * o fallback de polling/SSE em `lib/realtime/` e esta rota responde `200` com
+ * `mode: "standalone"` e `access_token: null`, sem quebrar o cliente.
  *
  * `cache-control: no-store` é obrigatório e não é zelo abstrato: o corpo de
  * sucesso É um token de sessão, e o deploy tem Caddy na frente. Um 200 cacheado
@@ -29,6 +31,8 @@ import type { NextRequest } from "next/server";
 import { ok, fail } from "@/lib/api/wrappers";
 import { readAuthTokensFromCookies } from "@/lib/auth/engine/cookies";
 import { validateAccessTokenSession } from "@/lib/auth/engine/sessions";
+import { env } from "@/lib/env";
+import { isSupabaseRealtimeConfigured } from "@/lib/realtime/config";
 
 export const dynamic = "force-dynamic";
 
@@ -48,8 +52,20 @@ export async function GET(_req: NextRequest): Promise<Response> {
     return fail("unauthenticated", "Auth required.", 401, { requestId, headers: NO_STORE });
   }
 
+  if (
+    !isSupabaseRealtimeConfigured({
+      NEXT_PUBLIC_SUPABASE_URL: env.NEXT_PUBLIC_SUPABASE_URL,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    })
+  ) {
+    return ok(
+      { mode: "standalone", access_token: null, expires_at: null },
+      { requestId, headers: NO_STORE },
+    );
+  }
+
   return ok(
-    { access_token: accessToken, expires_at: ctx.claims.exp ?? null },
+    { mode: "supabase", access_token: accessToken, expires_at: ctx.claims.exp ?? null },
     { requestId, headers: NO_STORE },
   );
 }

@@ -90,9 +90,36 @@ function unescapeXml(value: string): string {
     .replaceAll("&amp;", "&");
 }
 
-function parseListV2Xml(xml: string, stripPrefix: string): StorageListItem[] {
+const MAX_LIST_PAGES = 100;
+
+function extractXmlTag(xml: string, tagName: string): string | null {
+  const re = new RegExp(
+    `<(?:[A-Za-z0-9_-]+:)?${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?${tagName}>`,
+  );
+  const match = re.exec(xml);
+  return match ? match[1]! : null;
+}
+
+function extractAllXmlTags(xml: string, tagName: string): string[] {
+  const re = new RegExp(
+    `<(?:[A-Za-z0-9_-]+:)?${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)</(?:[A-Za-z0-9_-]+:)?${tagName}>`,
+    "g",
+  );
+  return Array.from(xml.matchAll(re), (m) => m[1]!);
+}
+
+interface ParsedListV2Page {
+  items: StorageListItem[];
+  isTruncated: boolean;
+  nextContinuationToken: string | null;
+}
+
+function parseListV2Xml(
+  xml: string,
+  stripPrefix: string,
+  seen: Set<string>,
+): ParsedListV2Page {
   const items: StorageListItem[] = [];
-  const seen = new Set<string>();
 
   const pushFolder = (name: string) => {
     const clean = name.replace(/\/+$/, "");
@@ -101,25 +128,26 @@ function parseListV2Xml(xml: string, stripPrefix: string): StorageListItem[] {
     items.push({ name: clean, id: null, created_at: null, updated_at: null, metadata: null });
   };
 
-  for (const match of xml.matchAll(/<CommonPrefixes>[\s\S]*?<Prefix>([\s\S]*?)<\/Prefix>[\s\S]*?<\/CommonPrefixes>/g)) {
-    const raw = unescapeXml(match[1] ?? "");
+  for (const block of extractAllXmlTags(xml, "CommonPrefixes")) {
+    const rawPrefix = extractXmlTag(block, "Prefix");
+    if (rawPrefix === null) continue;
+    const raw = unescapeXml(rawPrefix);
     const rel = stripPrefix && raw.startsWith(stripPrefix) ? raw.slice(stripPrefix.length) : raw;
     pushFolder(rel);
   }
 
-  for (const match of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {
-    const block = match[1] ?? "";
-    const keyMatch = /<Key>([\s\S]*?)<\/Key>/.exec(block);
-    if (!keyMatch) continue;
-    const raw = unescapeXml(keyMatch[1] ?? "");
+  for (const block of extractAllXmlTags(xml, "Contents")) {
+    const rawKey = extractXmlTag(block, "Key");
+    if (rawKey === null) continue;
+    const raw = unescapeXml(rawKey);
     if (stripPrefix && raw === stripPrefix) continue;
     const rel = (stripPrefix && raw.startsWith(stripPrefix) ? raw.slice(stripPrefix.length) : raw).replace(/\/+$/, "");
     if (!rel || seen.has(rel)) continue;
     seen.add(rel);
-    const modifiedMatch = /<LastModified>([\s\S]*?)<\/LastModified>/.exec(block);
-    const sizeMatch = /<Size>(\d+)<\/Size>/.exec(block);
-    const modified = modifiedMatch ? modifiedMatch[1]!.trim() : null;
-    const size = sizeMatch ? Number(sizeMatch[1]) : null;
+    const modifiedRaw = extractXmlTag(block, "LastModified");
+    const sizeRaw = extractXmlTag(block, "Size");
+    const modified = modifiedRaw ? modifiedRaw.trim() : null;
+    const size = sizeRaw && /^\d+$/.test(sizeRaw.trim()) ? Number(sizeRaw.trim()) : null;
     items.push({
       name: rel,
       id: raw,
@@ -129,7 +157,12 @@ function parseListV2Xml(xml: string, stripPrefix: string): StorageListItem[] {
     });
   }
 
-  return items;
+  const truncatedRaw = extractXmlTag(xml, "IsTruncated");
+  const isTruncated = truncatedRaw?.trim().toLowerCase() === "true";
+  const tokenRaw = extractXmlTag(xml, "NextContinuationToken");
+  const nextContinuationToken = tokenRaw ? unescapeXml(tokenRaw).trim() || null : null;
+
+  return { items, isTruncated, nextContinuationToken };
 }
 
 function stripTrailingSlash(url: string): string {
@@ -463,37 +496,55 @@ export function createS3Bucket(logicalBucket: string, config: S3StorageConfig): 
     const fullPrefix = target.key ? `${target.key}/` : "";
     const limit = options?.limit;
     const offset = Math.max(0, Math.trunc(options?.offset ?? 0));
-    const maxKeys = limit !== undefined ? Math.max(1, Math.trunc(limit) + offset) : 1000;
-
-    const query: Array<[string, string]> = [
-      ["delimiter", "/"],
-      ["list-type", "2"],
-      ["max-keys", String(Math.min(1000, maxKeys))],
-    ];
-    if (fullPrefix) {
-      query.push(["prefix", fullPrefix]);
-    }
+    const needed = limit !== undefined ? Math.max(0, offset + Math.trunc(limit)) : undefined;
 
     try {
-      const res = await signedFetch({
-        method: "GET",
-        s3Bucket: target.bucket,
-        key: "",
-        query,
-      });
-      if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        return {
-          data: null,
-          error: {
-            message: detail || `S3 list failed (${res.status})`,
-            statusCode: res.status,
-          },
-        };
+      const items: StorageListItem[] = [];
+      const seen = new Set<string>();
+      let continuationToken: string | null = null;
+
+      for (let page = 0; page < MAX_LIST_PAGES; page++) {
+        const remaining = needed !== undefined ? Math.max(1, needed - items.length) : 1000;
+        const query: Array<[string, string]> = [
+          ["delimiter", "/"],
+          ["list-type", "2"],
+          ["max-keys", String(Math.min(1000, remaining))],
+        ];
+        if (fullPrefix) {
+          query.push(["prefix", fullPrefix]);
+        }
+        if (continuationToken) {
+          query.push(["continuation-token", continuationToken]);
+        }
+
+        const res = await signedFetch({
+          method: "GET",
+          s3Bucket: target.bucket,
+          key: "",
+          query,
+        });
+        if (!res.ok) {
+          const detail = await res.text().catch(() => "");
+          return {
+            data: null,
+            error: {
+              message: detail || `S3 list failed (${res.status})`,
+              statusCode: res.status,
+            },
+          };
+        }
+
+        const xml = await res.text();
+        const parsed = parseListV2Xml(xml, fullPrefix, seen);
+        items.push(...parsed.items);
+
+        if (needed !== undefined && items.length >= needed) break;
+        if (!parsed.isTruncated || !parsed.nextContinuationToken) break;
+        if (parsed.nextContinuationToken === continuationToken) break;
+        continuationToken = parsed.nextContinuationToken;
       }
-      const xml = await res.text();
-      const parsed = parseListV2Xml(xml, fullPrefix);
-      const sliced = limit !== undefined ? parsed.slice(offset, offset + limit) : parsed.slice(offset);
+
+      const sliced = limit !== undefined ? items.slice(offset, offset + limit) : items.slice(offset);
       return { data: sliced, error: null };
     } catch (err) {
       return {
