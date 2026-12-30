@@ -4,6 +4,7 @@ import path from "node:path";
 
 import {
   bodyToUint8Array,
+  normalizeBucketName,
   normalizeObjectPath,
   type StorageBucket,
   type StorageCopyOptions,
@@ -29,6 +30,7 @@ interface LocalMeta {
 }
 
 const DEFAULT_DEV_SIGNING_SECRET = "local-storage-dev-signing-secret";
+export const MAX_LOCAL_SIGNED_TTL_SEC = 7 * 24 * 60 * 60;
 
 function isEnoent(err: unknown): boolean {
   return (
@@ -39,29 +41,31 @@ function isEnoent(err: unknown): boolean {
   );
 }
 
-function resolveSafePath(rootDir: string, bucket: string, rawPath: string): string {
-  if (!bucket || bucket.includes("\0") || !rawPath || rawPath.includes("\0")) {
-    throw new Error("Caminho de storage inválido.");
-  }
+export function resolveSafePath(rootDir: string, bucket: string, rawPath: string): string {
   const resolvedRoot = path.resolve(rootDir);
-  const cleanBucket = normalizeObjectPath(bucket);
+  const cleanBucket = normalizeBucketName(bucket);
   const cleanPath = normalizeObjectPath(rawPath);
-  if (!cleanBucket || !cleanPath) {
-    throw new Error("Caminho de storage inválido.");
+  const bucketDir = path.resolve(resolvedRoot, cleanBucket);
+  if (bucketDir === resolvedRoot || !bucketDir.startsWith(`${resolvedRoot}${path.sep}`)) {
+    throw new Error("Caminho de storage fora do diretório permitido.");
   }
-  const candidate = path.resolve(resolvedRoot, cleanBucket, cleanPath);
-  if (candidate === resolvedRoot || !candidate.startsWith(`${resolvedRoot}${path.sep}`)) {
+  const candidate = path.resolve(bucketDir, cleanPath);
+  if (candidate === bucketDir || !candidate.startsWith(`${bucketDir}${path.sep}`)) {
     throw new Error("Caminho de storage fora do diretório permitido.");
   }
   return candidate;
 }
 
-function resolveMetaPath(rootDir: string, bucket: string, rawPath: string): string {
+export function resolveMetaPath(rootDir: string, bucket: string, rawPath: string): string {
   const metaRoot = path.resolve(rootDir, ".meta");
-  const cleanBucket = normalizeObjectPath(bucket);
+  const cleanBucket = normalizeBucketName(bucket);
   const cleanPath = normalizeObjectPath(rawPath);
-  const candidate = path.resolve(metaRoot, cleanBucket, `${cleanPath}.json`);
-  if (candidate === metaRoot || !candidate.startsWith(`${metaRoot}${path.sep}`)) {
+  const metaBucketDir = path.resolve(metaRoot, cleanBucket);
+  if (metaBucketDir === metaRoot || !metaBucketDir.startsWith(`${metaRoot}${path.sep}`)) {
+    throw new Error("Caminho de metadados fora do diretório permitido.");
+  }
+  const candidate = path.resolve(metaBucketDir, `${cleanPath}.json`);
+  if (candidate === metaBucketDir || !candidate.startsWith(`${metaBucketDir}${path.sep}`)) {
     throw new Error("Caminho de metadados fora do diretório permitido.");
   }
   return candidate;
@@ -99,18 +103,32 @@ export function verifyLocalSignedParams(
   },
   signingSecret?: string,
 ): boolean {
+  const nowSec = Math.floor(Date.now() / 1000);
   const expNum = typeof params.exp === "number" ? params.exp : Number(params.exp);
-  if (!Number.isFinite(expNum) || expNum < Math.floor(Date.now() / 1000)) {
+  if (
+    !Number.isFinite(expNum) ||
+    !Number.isInteger(expNum) ||
+    expNum < nowSec ||
+    expNum > nowSec + MAX_LOCAL_SIGNED_TTL_SEC
+  ) {
     return false;
   }
   if (!params.bucket || !params.path || !params.sig) {
     return false;
   }
+  let cleanBucket: string;
+  let cleanPath: string;
+  try {
+    cleanBucket = normalizeBucketName(params.bucket);
+    cleanPath = normalizeObjectPath(params.path);
+  } catch {
+    return false;
+  }
   const secret = resolveSecret(signingSecret);
   const expected = signPayload(
-    normalizeObjectPath(params.bucket),
-    normalizeObjectPath(params.path),
-    Math.trunc(expNum),
+    cleanBucket,
+    cleanPath,
+    expNum,
     params.download ?? null,
     secret,
   );
@@ -342,12 +360,10 @@ export function createLocalBucket(
     expiresIn: number,
     options?: StorageSignedUrlOptions,
   ): string {
-    const cleanBucket = normalizeObjectPath(logicalBucket);
+    const cleanBucket = normalizeBucketName(logicalBucket);
     const cleanPath = normalizeObjectPath(rawPath);
-    if (!cleanBucket || !cleanPath || cleanPath.includes("\0")) {
-      throw new Error("Caminho de storage inválido.");
-    }
-    const exp = Math.floor(Date.now() / 1000) + Math.max(1, Math.trunc(expiresIn));
+    const clampedTtl = Math.min(MAX_LOCAL_SIGNED_TTL_SEC, Math.max(1, Math.trunc(expiresIn)));
+    const exp = Math.floor(Date.now() / 1000) + clampedTtl;
     const download =
       options?.download === true
         ? "1"
@@ -397,12 +413,8 @@ export function createLocalBucket(
   }
 
   function getPublicUrl(rawPath: string): { data: { publicUrl: string } } {
-    const cleanBucket = normalizeObjectPath(logicalBucket);
-    const cleanPath = normalizeObjectPath(rawPath);
-    const url = new URL(`${appOrigin}/api/v1/storage/local`);
-    url.searchParams.set("bucket", cleanBucket);
-    url.searchParams.set("path", cleanPath);
-    return { data: { publicUrl: url.toString() } };
+    // O driver local sempre exige assinatura HMAC para servir objetos.
+    return { data: { publicUrl: buildSignedUrl(rawPath, 3600) } };
   }
 
   return {

@@ -600,7 +600,7 @@ export const exigenciaDeMfa = cache(
       }
     }
 
-    return avaliaPoliticaDeMfa({
+    const avaliada = avaliaPoliticaDeMfa({
       role,
       isPlatformAdmin,
       plataformaExige,
@@ -610,6 +610,9 @@ export const exigenciaDeMfa = cache(
       mudouEm,
       aceitoEm,
     });
+    // MFA TOTP fica fora da v1 do módulo de autenticação próprio: nunca bloqueia
+    // o acesso no MfaEnrollGate (evitando lockout total).
+    return { ...avaliada, bloqueia: false };
   },
 );
 

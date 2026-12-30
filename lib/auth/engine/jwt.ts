@@ -12,7 +12,7 @@ const ISSUER = "crm-auth";
 const MIN_SECRET_LENGTH = 32;
 
 function resolveSecretBytes(secretOverride?: string): Uint8Array {
-  const raw = secretOverride ?? process.env.AUTH_JWT_SECRET ?? "";
+  const raw = (secretOverride ?? process.env.AUTH_JWT_SECRET ?? "").trim();
   if (raw.length < MIN_SECRET_LENGTH) {
     throw new Error("AUTH_JWT_SECRET ausente ou menor que 32 caracteres");
   }

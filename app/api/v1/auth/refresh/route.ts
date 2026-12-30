@@ -8,7 +8,7 @@ import {
   readAuthTokensFromCookies,
   setAuthCookiesOnResponse,
 } from "@/lib/auth/engine/cookies";
-import { rotateSession } from "@/lib/auth/engine/sessions";
+import { rotateSessionDetailed } from "@/lib/auth/engine/sessions";
 
 export const dynamic = "force-dynamic";
 
@@ -24,9 +24,9 @@ export async function POST(req: NextRequest): Promise<Response> {
     return clearAuthCookiesOnResponse(res);
   }
 
-  let rotated: Awaited<ReturnType<typeof rotateSession>>;
+  let rotated: Awaited<ReturnType<typeof rotateSessionDetailed>>;
   try {
-    rotated = await rotateSession(refreshToken);
+    rotated = await rotateSessionDetailed(refreshToken);
   } catch {
     return fail("upstream_unavailable", "Não foi possível renovar a sessão agora.", 503, {
       requestId,
@@ -34,8 +34,11 @@ export async function POST(req: NextRequest): Promise<Response> {
     });
   }
 
-  if (!rotated) {
+  if (!rotated.ok) {
     const res = fail("unauthenticated", "Sessão expirada.", 401, { requestId, headers: NO_STORE });
+    if (rotated.reason === "concurrent_race") {
+      return res;
+    }
     return clearAuthCookiesOnResponse(res);
   }
 

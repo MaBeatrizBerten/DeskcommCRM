@@ -128,7 +128,7 @@ describe("lib/storage/s3", () => {
     expect(headers.get("x-amz-copy-source")).toBe("/crm-media/materiais/org/orig.pdf");
   });
 
-  it("createSignedUrl usa publicEndpoint e adiciona response-content-disposition", async () => {
+  it("createSignedUrl usa publicEndpoint, ordena query string por ASCII e adiciona response-content-disposition", async () => {
     const bucket = createS3Bucket("lgpd-exports", BASE_CONFIG);
     const res = await bucket.createSignedUrl("org/report.pdf", 300, { download: "relatorio.pdf" });
     expect(res.error).toBeNull();
@@ -141,6 +141,17 @@ describe("lib/storage/s3", () => {
       'attachment; filename="relatorio.pdf"',
     );
     expect(parsed.searchParams.get("X-Amz-Signature")).toMatch(/^[a-f0-9]{64}$/);
+    const keys = Array.from(parsed.searchParams.keys());
+    expect(keys.indexOf("X-Amz-Algorithm")).toBeLessThan(keys.indexOf("response-content-disposition"));
+    expect(keys).toEqual([
+      "X-Amz-Algorithm",
+      "X-Amz-Credential",
+      "X-Amz-Date",
+      "X-Amz-Expires",
+      "X-Amz-Signature",
+      "X-Amz-SignedHeaders",
+      "response-content-disposition",
+    ]);
   });
 
   it("createSignedUrls e getPublicUrl usam o endpoint público", async () => {

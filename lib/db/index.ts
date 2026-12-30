@@ -49,6 +49,23 @@ export interface Db {
    * `limit 1`; o throw é a rede para o dia em que alguém esquecer.
    */
   queryOne<T>(sql: string, parametros?: Parametros): Promise<T | null>;
+  /** Executa um bloco em transação SQL (`BEGIN`/`COMMIT`/`ROLLBACK`) numa única conexão. */
+  transaction?<T>(fn: (tx: Db) => Promise<T>): Promise<T>;
+}
+
+function dbDoCliente(client: pg.PoolClient): Db {
+  const query = async <T>(sql: string, parametros: Parametros = []): Promise<T[]> => {
+    const resultado = await client.query(sql, parametros as unknown[]);
+    return resultado.rows as T[];
+  };
+  const queryOne = async <T>(sql: string, parametros: Parametros = []): Promise<T | null> => {
+    const linhas = await query<T>(sql, parametros);
+    if (linhas.length > 1) {
+      throw new Error(`queryOne devolveu ${linhas.length} linhas — o SQL precisa de limit 1`);
+    }
+    return linhas[0] ?? null;
+  };
+  return { query, queryOne };
 }
 
 class PortaDoPool implements Db {
@@ -66,6 +83,25 @@ class PortaDoPool implements Db {
       throw new Error(`queryOne devolveu ${linhas.length} linhas — o SQL precisa de limit 1`);
     }
     return linhas[0] ?? null;
+  }
+
+  async transaction<T>(fn: (tx: Db) => Promise<T>): Promise<T> {
+    const client = await this.pool().connect();
+    try {
+      await client.query("BEGIN");
+      const result = await fn(dbDoCliente(client));
+      await client.query("COMMIT");
+      return result;
+    } catch (err) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // Preserva o erro original caso o rollback também falhe (ex.: conexão perdida).
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }
 

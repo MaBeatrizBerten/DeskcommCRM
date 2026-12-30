@@ -104,19 +104,23 @@ export function fetchDoServidor(
     const destino = isRest && postgrest ? reescreverPostgrest(alvoOriginal) : desviarPadrao(alvoOriginal);
 
     let nextInit = init;
-    if (isRest && resolvePostgrestAuth) {
-      const token = await resolvePostgrestAuth();
-      if (token !== undefined) {
-        const headers = new Headers(
-          init?.headers ?? (input instanceof Request ? input.headers : undefined),
-        );
+    if (isRest && (postgrest || resolvePostgrestAuth)) {
+      const headers = new Headers(
+        init?.headers ?? (input instanceof Request ? input.headers : undefined),
+      );
+      if (postgrest) {
+        // Nunca envia a chave do Supabase para o host do PostgREST standalone.
+        headers.delete("apikey");
+      }
+      if (resolvePostgrestAuth) {
+        const token = await resolvePostgrestAuth();
         if (typeof token === "string" && token.length > 0) {
           headers.set("Authorization", `Bearer ${token}`);
         } else if (token === null && postgrest) {
           headers.delete("Authorization");
         }
-        nextInit = { ...init, headers };
       }
+      nextInit = { ...init, headers };
     }
 
     if (typeof input === "string") {

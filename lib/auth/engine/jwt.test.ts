@@ -60,4 +60,16 @@ describe("auth/engine/jwt", () => {
     const { token } = await signAccessToken({ userId: USER_ID, sessionId: SESSION_ID, secret: SECRET });
     await expect(verifyAccessToken(token, "curto")).resolves.toBeNull();
   });
+
+  it("aplica trim() em AUTH_JWT_SECRET e rejeita segredo só de espaços", async () => {
+    const padded = `  ${SECRET}  `;
+    const { token } = await signAccessToken({ userId: USER_ID, sessionId: SESSION_ID, secret: padded });
+    await expect(verifyAccessToken(token, SECRET)).resolves.toMatchObject({
+      sub: USER_ID,
+      session_id: SESSION_ID,
+    });
+    await expect(
+      signAccessToken({ userId: USER_ID, sessionId: SESSION_ID, secret: " ".repeat(40) }),
+    ).rejects.toThrow(/AUTH_JWT_SECRET/);
+  });
 });

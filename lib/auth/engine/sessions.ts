@@ -169,44 +169,121 @@ export async function validateAccessTokenSession(
   return { user, session, claims };
 }
 
+export type RotateSessionOutcome =
+  | { ok: true; user: EngineUser; session: EngineSession; tokens: AuthTokenPair }
+  | { ok: false; reason: "invalid" | "banned" | "concurrent_race" };
+
+const CONCURRENT_RACE_WINDOW_MS = 15_000;
+
+function toMs(value: Date | string | null | undefined): number | null {
+  if (!value) return null;
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+export async function rotateSessionDetailed(
+  refreshToken: string,
+  opts: { db?: Db; secret?: string } = {},
+): Promise<RotateSessionOutcome> {
+  const claims = await verifyRefreshToken(refreshToken, opts.secret);
+  if (!claims) return { ok: false, reason: "invalid" };
+
+  const db = opts.db ?? portaDaAplicacao();
+
+  const run = async (tx: Db): Promise<RotateSessionOutcome> => {
+    const row = await tx.queryOne<JoinedSessionUserRow>(
+      `select s.id as session_id,
+              s.user_id as session_user_id,
+              s.aal as session_aal,
+              s.not_after as session_not_after,
+              s.revoked_at as session_revoked_at,
+              s.created_at as session_created_at,
+              s.updated_at as session_updated_at,
+              u.id,
+              u.email,
+              u.email_confirmed_at,
+              u.raw_user_meta_data,
+              u.raw_app_meta_data,
+              u.last_sign_in_at,
+              u.banned_until,
+              u.created_at,
+              u.updated_at
+         from auth.sessions s
+         join auth.users u on u.id = s.user_id
+        where s.id = $1
+          and s.user_id = $2
+        limit 1
+        for update of s`,
+      [claims.session_id, claims.sub],
+    );
+    if (!row) return { ok: false, reason: "invalid" };
+
+    const nowMs = Date.now();
+    const bannedMs = toMs(row.banned_until);
+    if (bannedMs !== null && bannedMs > nowMs) {
+      // Verifica banimento ANTES de revogar a sessão.
+      return { ok: false, reason: "banned" };
+    }
+
+    const notAfterMs = toMs(row.session_not_after);
+    if (notAfterMs !== null && notAfterMs <= nowMs) {
+      return { ok: false, reason: "invalid" };
+    }
+
+    const revokedMs = toMs(row.session_revoked_at);
+    if (revokedMs !== null) {
+      if (nowMs - revokedMs <= CONCURRENT_RACE_WINDOW_MS) {
+        const revokedIso =
+          row.session_revoked_at instanceof Date
+            ? row.session_revoked_at.toISOString()
+            : String(row.session_revoked_at);
+        const successor = await tx.queryOne<{ ok: number }>(
+          `select 1 as ok
+             from auth.sessions
+            where user_id = $1
+              and id <> $2
+              and revoked_at is null
+              and (not_after is null or not_after > now())
+              and created_at >= ($3::timestamptz - interval '5 seconds')
+            limit 1`,
+          [row.session_user_id, row.session_id, revokedIso],
+        );
+        if (successor) {
+          return { ok: false, reason: "concurrent_race" };
+        }
+      }
+      return { ok: false, reason: "invalid" };
+    }
+
+    const revoked = await tx.queryOne<{ id: string }>(
+      `update auth.sessions
+          set revoked_at = now(),
+              updated_at = now()
+        where id = $1
+          and user_id = $2
+          and revoked_at is null
+        returning id`,
+      [row.session_id, row.session_user_id],
+    );
+    if (!revoked) return { ok: false, reason: "invalid" };
+
+    const user = mapUserRow(row);
+    const session = await createSession(user.id, { aal: normalizeAal(row.session_aal), db: tx });
+    const tokens = await issueTokenPair(user.id, session, opts.secret);
+
+    return { ok: true, user, session, tokens };
+  };
+
+  return db.transaction ? db.transaction(run) : run(db);
+}
+
 export async function rotateSession(
   refreshToken: string,
   opts: { db?: Db; secret?: string } = {},
 ): Promise<{ user: EngineUser; session: EngineSession; tokens: AuthTokenPair } | null> {
-  const claims = await verifyRefreshToken(refreshToken, opts.secret);
-  if (!claims) return null;
-
-  const db = opts.db ?? portaDaAplicacao();
-
-  const revoked = await db.queryOne<{ id: string; user_id: string; aal: string | null }>(
-    `update auth.sessions
-        set revoked_at = now(),
-            updated_at = now()
-      where id = $1
-        and user_id = $2
-        and revoked_at is null
-        and (not_after is null or not_after > now())
-      returning id, user_id, aal`,
-    [claims.session_id, claims.sub],
-  );
-  if (!revoked) return null;
-
-  const userRow = await db.queryOne<RawUserRow>(
-    `select id, email, email_confirmed_at, raw_user_meta_data, raw_app_meta_data,
-            last_sign_in_at, banned_until, created_at, updated_at
-       from auth.users
-      where id = $1
-        and (banned_until is null or banned_until <= now())
-      limit 1`,
-    [revoked.user_id],
-  );
-  if (!userRow) return null;
-
-  const user = mapUserRow(userRow);
-  const session = await createSession(user.id, { aal: normalizeAal(revoked.aal), db });
-  const tokens = await issueTokenPair(user.id, session, opts.secret);
-
-  return { user, session, tokens };
+  const outcome = await rotateSessionDetailed(refreshToken, opts);
+  if (!outcome.ok) return null;
+  return { user: outcome.user, session: outcome.session, tokens: outcome.tokens };
 }
 
 export async function revokeSession(sessionId: string, db?: Db): Promise<void> {

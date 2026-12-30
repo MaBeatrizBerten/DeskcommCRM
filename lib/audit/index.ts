@@ -20,9 +20,15 @@ import { metadataDaAtribuicaoDoModulo } from "./atribuicao-do-modulo";
 
 export function isServiceRoleConfigured(): boolean {
   const postgrestUrl = urlDoPostgrestNoServidor(env.POSTGREST_URL);
-  const authSecret = (env.AUTH_JWT_SECRET || process.env.AUTH_JWT_SECRET || "").trim();
-  if (postgrestUrl && authSecret.length >= 32) {
-    return true;
+  if (postgrestUrl) {
+    // Com POSTGREST_URL ativo, o client admin exige AUTH_JWT_SECRET >= 32 (falha fechado).
+    // Não prometa admin via SUPABASE_SERVICE_ROLE_KEY quando o transporte aponta ao PostgREST.
+    const authSecret = (env.AUTH_JWT_SECRET || process.env.AUTH_JWT_SECRET || "").trim();
+    return authSecret.length >= 32;
+  }
+
+  if (env.NEXT_PUBLIC_SUPABASE_URL !== undefined && !env.NEXT_PUBLIC_SUPABASE_URL.trim()) {
+    return false;
   }
 
   const key = (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();

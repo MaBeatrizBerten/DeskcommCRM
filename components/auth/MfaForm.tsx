@@ -50,6 +50,9 @@ export function MfaForm({ next }: MfaFormProps) {
           `${t("Muitas tentativas. Aguarde")} ${res.retry_in_seconds ?? 60}s ${t("e tente novamente.")}`,
         );
         setCode("");
+      } else if (res.error === "mfa_indisponivel") {
+        setError(t("Verificação em duas etapas indisponível nesta versão."));
+        setCode("");
       } else {
         setError(t("Código inválido. Tente novamente."));
         setCode("");

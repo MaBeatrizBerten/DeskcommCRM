@@ -65,14 +65,27 @@ describe("lib/storage/local", () => {
     expect(after.error?.statusCode).toBe(404);
   });
 
-  it("recusa path traversal fora do diretório permitido", async () => {
+  it("recusa path traversal, segmentos . / .., barra invertida, controle e escape entre buckets", async () => {
     const bucket = createLocalBucket("avatars", { rootDir });
-    const res = await bucket.upload("../../etc/passwd", "x");
-    expect(res.data).toBeNull();
-    expect(res.error?.message).toMatch(/fora do diretório permitido/i);
+    for (const bad of [
+      "../../etc/passwd",
+      "a/../b.png",
+      "./a.png",
+      "a\\b.png",
+      "a\0b.png",
+      "a\nb.png",
+    ]) {
+      const res = await bucket.upload(bad, "x");
+      expect(res.data, bad).toBeNull();
+      expect(res.error?.message, bad).toMatch(/inválido|fora do diretório/i);
+    }
+    const badBucket = createLocalBucket("avatars/../other", { rootDir });
+    const resBucket = await badBucket.upload("x.png", "x");
+    expect(resBucket.data).toBeNull();
+    expect(resBucket.error?.message).toMatch(/inválido/i);
   });
 
-  it("createSignedUrl gera URL assinada validável por verifyLocalSignedParams", async () => {
+  it("createSignedUrl e getPublicUrl geram URLs assinadas e rejeitam exp > 7 dias", async () => {
     const signingSecret = "segredo-local-1234567890";
     const bucket = createLocalBucket("avatars", {
       rootDir,
@@ -107,5 +120,23 @@ describe("lib/storage/local", () => {
         signingSecret,
       ),
     ).toBe(false);
+
+    // Exp > 7 dias é recusado mesmo se assinado
+    const overLimitExp = Math.floor(Date.now() / 1000) + 8 * 24 * 60 * 60;
+    expect(
+      verifyLocalSignedParams(
+        {
+          bucket: "avatars",
+          path: "u1/foto.png",
+          exp: overLimitExp,
+          sig: url.searchParams.get("sig") ?? "",
+        },
+        signingSecret,
+      ),
+    ).toBe(false);
+
+    const publicUrl = new URL(bucket.getPublicUrl("u1/foto.png").data.publicUrl);
+    expect(publicUrl.searchParams.get("sig")).toBeTruthy();
+    expect(publicUrl.searchParams.get("exp")).toBeTruthy();
   });
 });

@@ -2,12 +2,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { env } from "@/lib/env";
 import { queryOne } from "@/lib/db";
 import {
+  ACCESS_COOKIE_NAME,
+  REFRESH_COOKIE_NAME,
   clearAuthCookiesOnResponse,
   readAuthTokensFromCookies,
   setAuthCookiesOnResponse,
 } from "@/lib/auth/engine/cookies";
-import { rotateSession } from "@/lib/auth/engine/sessions";
+import { rotateSessionDetailed } from "@/lib/auth/engine/sessions";
 import { getSessionFromCookies } from "@/lib/auth/engine/service";
+import type { AuthTokenPair } from "@/lib/auth/engine/types";
 import { isPublicPath } from "@/lib/auth/public-paths";
 import { CAMINHO_DO_TUNEL, recusaDoTunelDoSentry } from "@/lib/sentry/tunel";
 import { respostaDePonte } from "@/lib/auth/ponte-de-volta";
@@ -22,6 +25,23 @@ import {
 } from "@/lib/impersonate/cookie-edge";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function buildRequestHeadersWithRotatedCookies(headers: Headers, tokens: AuthTokenPair): Headers {
+  const nextHeaders = new Headers(headers);
+  const existing = (nextHeaders.get("cookie") ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .filter((part) => {
+      if (!part) return false;
+      const eqIdx = part.indexOf("=");
+      const name = eqIdx >= 0 ? part.slice(0, eqIdx).trim() : part;
+      return name !== ACCESS_COOKIE_NAME && name !== REFRESH_COOKIE_NAME;
+    });
+  existing.push(`${ACCESS_COOKIE_NAME}=${tokens.access_token}`);
+  existing.push(`${REFRESH_COOKIE_NAME}=${tokens.refresh_token}`);
+  nextHeaders.set("cookie", existing.join("; "));
+  return nextHeaders;
+}
 
 export async function proxy(request: NextRequest) {
   // Saída de emergência do CSS personalizado. ANTES do `NextResponse.next`: ele
@@ -41,7 +61,7 @@ export async function proxy(request: NextRequest) {
   const recebido = request.headers.get("x-request-id");
   const requestId = recebido && UUID.test(recebido) ? recebido : crypto.randomUUID();
   request.headers.set("x-request-id", requestId);
-  const response = NextResponse.next({ request: { headers: request.headers } });
+  let response = NextResponse.next({ request: { headers: request.headers } });
 
   const { pathname, search } = request.nextUrl;
   // Sob `/api/`, o `X-Request-Id` da RESPOSTA é de `ok()`/`fail()`: é o id que a
@@ -96,11 +116,24 @@ export async function proxy(request: NextRequest) {
   if (!user) {
     const { refreshToken } = readAuthTokensFromCookies(cookieList);
     if (refreshToken) {
-      const rotated = await rotateSession(refreshToken).catch(() => null);
-      if (rotated) {
+      let rotated: Awaited<ReturnType<typeof rotateSessionDetailed>> | null = null;
+      try {
+        rotated = await rotateSessionDetailed(refreshToken);
+      } catch {
+        rotated = null;
+      }
+      if (rotated?.ok) {
         user = rotated.user;
+        const forwardedHeaders = buildRequestHeadersWithRotatedCookies(
+          request.headers,
+          rotated.tokens,
+        );
+        response = NextResponse.next({ request: { headers: forwardedHeaders } });
+        if (!pathname.startsWith("/api/")) {
+          response.headers.set("x-request-id", requestId);
+        }
         setAuthCookiesOnResponse(response, rotated.tokens);
-      } else {
+      } else if (rotated && rotated.reason !== "concurrent_race") {
         clearedStaleCookies = true;
         clearAuthCookiesOnResponse(response);
       }

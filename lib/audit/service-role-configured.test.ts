@@ -71,4 +71,11 @@ describe("isServiceRoleConfigured — presença de chave, não comprimento", () 
     env.AUTH_JWT_SECRET = "segredo-hs256-com-mais-de-32-caracteres-aqui";
     expect(isServiceRoleConfigured()).toBe(false);
   });
+
+  it("POSTGREST_URL ativo com AUTH_JWT_SECRET inválido → false mesmo com chave Supabase", () => {
+    env.POSTGREST_URL = "http://postgrest.internal:3000";
+    env.AUTH_JWT_SECRET = "curto";
+    env.SUPABASE_SERVICE_ROLE_KEY = "sb_secret_abcdefghijklmnopqrstuvwxyz012345";
+    expect(isServiceRoleConfigured()).toBe(false);
+  });
 });

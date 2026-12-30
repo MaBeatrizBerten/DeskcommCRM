@@ -3,7 +3,13 @@ import path from "node:path";
 import { env } from "@/lib/env";
 import { createAdminClient } from "@/lib/supabase/admin";
 
-import { createLocalBucket, verifyLocalSignedParams } from "./local";
+import {
+  MAX_LOCAL_SIGNED_TTL_SEC,
+  createLocalBucket,
+  resolveMetaPath,
+  resolveSafePath,
+  verifyLocalSignedParams,
+} from "./local";
 import { createS3Bucket } from "./s3";
 import type {
   StorageBucket,
@@ -101,8 +107,12 @@ function buildS3Bucket(bucket: string): StorageBucket {
   });
 }
 
+export function resolveLocalStorageDir(): string {
+  return readEnvValue("STORAGE_LOCAL_DIR") || path.resolve(process.cwd(), ".data/storage");
+}
+
 function buildLocalBucket(bucket: string): StorageBucket {
-  const dir = readEnvValue("STORAGE_LOCAL_DIR") || path.resolve(process.cwd(), ".data/storage");
+  const dir = resolveLocalStorageDir();
   return createLocalBucket(bucket, {
     rootDir: dir,
     appOrigin: readEnvValue("NEXT_PUBLIC_APP_URL") || undefined,
@@ -143,7 +153,14 @@ export const storage: StorageClient = {
   from: (bucket: string) => storageFrom(bucket),
 };
 
-export { createLocalBucket, createS3Bucket, verifyLocalSignedParams };
+export {
+  MAX_LOCAL_SIGNED_TTL_SEC,
+  createLocalBucket,
+  createS3Bucket,
+  resolveMetaPath,
+  resolveSafePath,
+  verifyLocalSignedParams,
+};
 export type {
   StorageBucket,
   StorageClient,

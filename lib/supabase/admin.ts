@@ -34,7 +34,10 @@ let _cachedServiceJwt: { token: string; expiresAtMs: number; secret: string } | 
 async function resolveAdminPostgrestJwt(postgrestAtivo: boolean): Promise<string | undefined> {
   if (!postgrestAtivo) return undefined;
   const secret = (env.AUTH_JWT_SECRET || process.env.AUTH_JWT_SECRET || "").trim();
-  if (secret.length < 32) return undefined;
+  if (secret.length < 32) {
+    // Falha fechada: nunca deixa a requisição sair sem JWT válido ou com a chave do Supabase.
+    throw new Error("AUTH_JWT_SECRET ausente ou menor que 32 caracteres com POSTGREST_URL ativo");
+  }
   const now = Date.now();
   if (
     _cachedServiceJwt &&

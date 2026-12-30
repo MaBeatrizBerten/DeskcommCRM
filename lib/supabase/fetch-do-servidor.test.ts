@@ -24,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ACCESS_COOKIE_NAME } from "@/lib/auth/engine/cookies";
 import { __resetAdminClientForTests, createAdminClient } from "./admin";
 import { createClient as createClientDeServidor, createClientDeEntradaComGoogle } from "./server";
+import { __resetAvisoDaUrlDoServidor, urlDoPostgrestNoServidor } from "./url-do-servidor";
 
 const V = vi.hoisted(() => ({
   PUBLICA: "https://abcxyz.supabase.co",
@@ -174,7 +175,7 @@ describe("com SUPABASE_SERVER_URL preenchida, os LINKS continuam na origem públ
 });
 
 describe("ponte PostgREST interna (POSTGREST_URL)", () => {
-  it("client de sessão envia dsk_access_token ao POSTGREST_URL e mantém Storage no Supabase", async () => {
+  it("client de sessão envia dsk_access_token ao POSTGREST_URL, remove apikey e mantém Storage no Supabase", async () => {
     V.envPostgrest = V.POSTGREST;
     V.cookies = [{ name: ACCESS_COOKIE_NAME, value: "jwt-da-sessao-prop" }];
 
@@ -184,10 +185,11 @@ describe("ponte PostgREST interna (POSTGREST_URL)", () => {
 
     expect(requisicoes[0]?.url).toBe(`${V.POSTGREST}/organizations?select=id`);
     expect(requisicoes[0]?.headers.get("authorization")).toBe("Bearer jwt-da-sessao-prop");
+    expect(requisicoes[0]?.headers.get("apikey")).toBeNull();
     expect(requisicoes[1]?.url).toBe(`${V.INTERNA}/storage/v1/object/sign/b/p.png`);
   });
 
-  it("client de sessão sem dsk_access_token remove Authorization ao chamar PostgREST standalone", async () => {
+  it("client de sessão sem dsk_access_token remove Authorization e apikey ao chamar PostgREST standalone", async () => {
     V.envPostgrest = V.POSTGREST;
     V.cookies = [];
 
@@ -196,9 +198,10 @@ describe("ponte PostgREST interna (POSTGREST_URL)", () => {
 
     expect(requisicoes[0]?.url).toBe(`${V.POSTGREST}/organizations?select=id`);
     expect(requisicoes[0]?.headers.get("authorization")).toBeNull();
+    expect(requisicoes[0]?.headers.get("apikey")).toBeNull();
   });
 
-  it("client admin envia JWT service_role assinado ao POSTGREST_URL", async () => {
+  it("client admin envia JWT service_role assinado ao POSTGREST_URL e remove apikey", async () => {
     V.envPostgrest = V.POSTGREST;
     V.envJwtSecret = V.JWT_SECRET;
 
@@ -206,6 +209,7 @@ describe("ponte PostgREST interna (POSTGREST_URL)", () => {
     await admin.from("organizations").select("id");
 
     expect(requisicoes[0]?.url).toBe(`${V.POSTGREST}/organizations?select=id`);
+    expect(requisicoes[0]?.headers.get("apikey")).toBeNull();
     const authHeader = requisicoes[0]?.headers.get("authorization") ?? "";
     expect(authHeader.startsWith("Bearer ")).toBe(true);
     const token = authHeader.slice("Bearer ".length);
@@ -214,6 +218,44 @@ describe("ponte PostgREST interna (POSTGREST_URL)", () => {
       issuer: "crm-auth",
     });
     expect(payload.role).toBe("service_role");
+  });
+
+  it("client admin falha fechado quando POSTGREST_URL está ativo e AUTH_JWT_SECRET é inválido", async () => {
+    V.envPostgrest = V.POSTGREST;
+    V.envJwtSecret = "curto";
+    vi.stubEnv("AUTH_JWT_SECRET", "curto");
+
+    try {
+      const admin = createAdminClient();
+      const res = await admin.from("organizations").select("id");
+      // O supabase-js captura o erro do fetch e o devolve em `{ error }` sem fazer chamada de rede.
+      expect(res.error?.message).toMatch(/AUTH_JWT_SECRET/);
+      expect(requisicoes).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.stubGlobal("fetch", fetchFalso);
+    }
+  });
+
+  it("urlDoPostgrestNoServidor rejeita credenciais embutidas e URLs inválidas sem logar o valor", () => {
+    __resetAvisoDaUrlDoServidor();
+    const spy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      expect(urlDoPostgrestNoServidor("http://usuario:senha-secreta@postgrest:3000")).toBe("");
+      __resetAvisoDaUrlDoServidor();
+      expect(urlDoPostgrestNoServidor("http://postgrest:3000?foo=bar")).toBe("");
+      __resetAvisoDaUrlDoServidor();
+      expect(urlDoPostgrestNoServidor("nao-eh-url")).toBe("");
+      __resetAvisoDaUrlDoServidor();
+      expect(urlDoPostgrestNoServidor("http://postgrest.internal:3000/")).toBe(
+        "http://postgrest.internal:3000",
+      );
+      const logged = JSON.stringify(spy.mock.calls);
+      expect(logged).not.toContain("senha-secreta");
+      expect(logged).not.toContain("usuario");
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it("POSTGREST_URL vazia faz fallback seguro para SUPABASE_SERVER_URL em server.ts e admin.ts", async () => {

@@ -66,10 +66,17 @@ function signingKey(secretAccessKey: string, dateStamp: string, region: string):
   return hmacSha256(kService, "aws4_request");
 }
 
+function compareAscii(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function canonicalQueryString(params: Array<[string, string]>): string {
   return params
     .map(([k, v]) => [encodeRfc3986(k), encodeRfc3986(v)] as const)
-    .sort(([ka, va], [kb, vb]) => (ka === kb ? va.localeCompare(vb) : ka.localeCompare(kb)))
+    .sort(([ka, va], [kb, vb]) => {
+      const keyCmp = compareAscii(ka, kb);
+      return keyCmp !== 0 ? keyCmp : compareAscii(va, vb);
+    })
     .map(([k, v]) => `${k}=${v}`)
     .join("&");
 }

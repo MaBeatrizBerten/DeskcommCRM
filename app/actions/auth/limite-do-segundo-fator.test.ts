@@ -24,13 +24,21 @@ describe("verifyMfa (v1 do módulo de auth próprio)", () => {
     await expect(verifyMfa("000000", "/app/inbox")).rejects.toThrow("NEXT_REDIRECT:/login");
   });
 
-  it("com sessão redireciona para safeNext", async () => {
+  it("com sessão recusa explicitamente sem redirecionar", async () => {
     m.getSessionFromServerCookies.mockResolvedValueOnce({ user: { id: "u-1" } });
-    await expect(verifyMfa("000000", "/app/inbox")).rejects.toThrow("NEXT_REDIRECT:/app/inbox");
+    await expect(verifyMfa("000000", "/app/inbox")).resolves.toEqual({
+      ok: false,
+      error: "mfa_indisponivel",
+    });
+    expect(m.redirect).not.toHaveBeenCalled();
   });
 
-  it("next externo cai em /app", async () => {
+  it("mesmo com next externo recusa explicitamente sem redirecionar", async () => {
     m.getSessionFromServerCookies.mockResolvedValueOnce({ user: { id: "u-1" } });
-    await expect(verifyMfa("000000", "https://evil.example")).rejects.toThrow("NEXT_REDIRECT:/app");
+    await expect(verifyMfa("000000", "https://evil.example")).resolves.toEqual({
+      ok: false,
+      error: "mfa_indisponivel",
+    });
+    expect(m.redirect).not.toHaveBeenCalled();
   });
 });

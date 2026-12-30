@@ -98,7 +98,9 @@ describe("casca do /app: leituras paralelas não mudam a ordem dos erros nem dei
     }) as never);
     const r = await exigenciaDeMfa("agent", true, U, O);
     expect(p2.sort()).toEqual(["organizations", "platform_admins"]);
-    expect(r.bloqueia).toBe(true);
+    expect(r.exige).toBe(true);
+    // MFA TOTP fora da v1: política é lida, mas bloqueia permanece false para evitar lockout.
+    expect(r.bloqueia).toBe(false);
   });
 
   for (const modo of ["explode", "erro"] as const) {

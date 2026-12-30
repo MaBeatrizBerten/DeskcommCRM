@@ -87,8 +87,44 @@ export interface StorageFallbackClient {
   };
 }
 
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+export function normalizeBucketName(rawBucket: string): string {
+  if (typeof rawBucket !== "string") {
+    throw new Error("Bucket de storage inválido.");
+  }
+  const clean = rawBucket.trim();
+  if (
+    !clean ||
+    clean === "." ||
+    clean === ".." ||
+    clean.includes("/") ||
+    clean.includes("\\") ||
+    CONTROL_CHARS.test(clean)
+  ) {
+    throw new Error("Bucket de storage inválido.");
+  }
+  return clean;
+}
+
 export function normalizeObjectPath(rawPath: string): string {
-  return rawPath.replace(/^\/+/, "").replace(/\/+/g, "/");
+  if (typeof rawPath !== "string" || CONTROL_CHARS.test(rawPath) || rawPath.includes("\\")) {
+    throw new Error("Caminho de storage inválido.");
+  }
+  const stripped = rawPath.replace(/^\/+|\/+$/g, "");
+  if (!stripped) {
+    throw new Error("Caminho de storage inválido.");
+  }
+  const segments = stripped.split("/").filter((s) => s.length > 0);
+  if (segments.length === 0) {
+    throw new Error("Caminho de storage inválido.");
+  }
+  for (const seg of segments) {
+    if (seg === "." || seg === "..") {
+      throw new Error("Caminho de storage inválido.");
+    }
+  }
+  return segments.join("/");
 }
 
 export async function bodyToUint8Array(body: StorageUploadBody): Promise<Uint8Array> {

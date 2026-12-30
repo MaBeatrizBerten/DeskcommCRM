@@ -15,10 +15,21 @@ describe("auth/engine/password", () => {
     await expect(verifyPassword("Outra@Senha456", h1)).resolves.toBe(false);
   });
 
-  it("rejeita hashes nulos ou malformados sem lançar exceção", async () => {
+  it("rejeita hashes nulos, malformados ou com parâmetros scrypt fora do limite sem lançar", async () => {
+    const salt = "00".repeat(16);
+    const hash = "00".repeat(64);
     await expect(verifyPassword("qualquer", null)).resolves.toBe(false);
     await expect(verifyPassword("qualquer", "")).resolves.toBe(false);
     await expect(verifyPassword("qualquer", "bcrypt$invalido")).resolves.toBe(false);
     await expect(verifyPassword("qualquer", "scrypt$16384$8$1$zz$aa")).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384abc$8$1$${salt}$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$12345$8$1$${salt}$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$1048576$8$1$${salt}$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384$64$1$${salt}$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384$8$16$${salt}$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384$8$1$0011$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384$8$1$${salt}$0011`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384$8$1$${"00".repeat(80)}$${hash}`)).resolves.toBe(false);
+    await expect(verifyPassword("qualquer", `scrypt$16384$8$1$${salt}$${"00".repeat(160)}`)).resolves.toBe(false);
   });
 });
