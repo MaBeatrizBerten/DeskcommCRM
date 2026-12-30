@@ -13,7 +13,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+const getUserByIdInd = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: getUserByIdInd },
+}));
 
 import {
   atribuirIndicacao,
@@ -388,15 +392,11 @@ describe("relatorioDoIndicador — o 'a receber' de quem indicou", () => {
     let leuDono = false;
     // #6458: página única — as chamadas seguintes (cursor) voltam vazias.
     let pagina = 0;
+    getUserByIdInd.mockReset().mockImplementation(async () => {
+      leuDono = true;
+      return { id: "u-1", email: "x@exemplo.test" };
+    });
     const client = {
-      auth: {
-        admin: {
-          getUserById: async () => {
-            leuDono = true;
-            return { data: { user: { email: "x@exemplo.test" } }, error: null };
-          },
-        },
-      },
       from() {
         const q = {
           select: () => q,
@@ -444,8 +444,11 @@ describe("relatorioDasIndicacoes — a aba de quem revende", () => {
     const marcador = { indicacao: { codigo: "IND0B7C1F2E11", indicador_organization_id: EMPRESA, em: "2026-12-01T00:00:00.000Z" } };
     // #6458: página única — as chamadas seguintes (cursor) voltam vazias.
     let pagina = 0;
+    getUserByIdInd.mockReset().mockImplementation(async (id: string) => ({
+      id,
+      email: `${id}@exemplo.test`,
+    }));
     const client = {
-      auth: { admin: { getUserById: async (id: string) => ({ data: { user: { email: `${id}@exemplo.test` } }, error: null }) } },
       from() {
         const q = {
           select: () => q,
@@ -600,8 +603,8 @@ describe("embed do plano — desambiguado pela FK do plano vigente", () => {
   ].map((m) => m[1]);
 
   function clienteQueImitaOPostgrest(selects: string[]) {
+    getUserByIdInd.mockReset().mockResolvedValue(null);
     return {
-      auth: { admin: { getUserById: async () => ({ data: { user: null }, error: null }) } },
       from() {
         let colunas = "";
         const q = {
@@ -689,12 +692,11 @@ describe("percentual da instalação chega às duas leituras pelo bps", () => {
       },
     };
     let pagina = 0;
+    getUserByIdInd.mockReset().mockImplementation(async (id: string) => ({
+      id,
+      email: `${id}@exemplo.test`,
+    }));
     const client = {
-      auth: {
-        admin: {
-          getUserById: async (id: string) => ({ data: { user: { email: `${id}@exemplo.test` } }, error: null }),
-        },
-      },
       from() {
         const q = {
           select: () => q,

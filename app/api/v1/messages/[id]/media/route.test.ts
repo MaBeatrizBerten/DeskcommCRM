@@ -37,6 +37,12 @@ import type * as Channels from "@/lib/channels";
 
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: vi.fn(async () => ({
+    user: { id: "11111111-1111-4111-8111-111111111111" },
+    session: { id: "sessao-media" },
+  })),
+}));
 vi.mock("@/lib/auth/server", () => ({ loadAuthUser: vi.fn() }));
 vi.mock("@/lib/auth/require-role", () => ({ orgAtivaDaApi: vi.fn() }));
 vi.mock("@/lib/ai/dispatcher/rate-limit", () => ({ checkRateLimit: vi.fn() }));

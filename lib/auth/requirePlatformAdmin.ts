@@ -21,12 +21,13 @@
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { NextResponse } from "next/server";
-import type { User } from "@supabase/supabase-js";
 import { fail, type ApiError } from "@/lib/api/wrappers";
+import { queryOne } from "@/lib/db";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
+import type { EngineUser } from "@/lib/auth/engine/types";
 import { EscritaDePlatformAdminNegada } from "@/lib/auth/recusa-de-escrita-de-admin";
 import { safeNext } from "@/lib/auth/safe-next";
 import { mfaEmDividaEstrita } from "@/lib/auth/server";
-import { createClient } from "@/lib/supabase/server";
 
 export interface PlatformAdminInfo {
   user_id: string;
@@ -35,39 +36,42 @@ export interface PlatformAdminInfo {
 }
 
 export interface PlatformAdminContext {
-  user: User;
+  user: EngineUser;
   platformAdmin: PlatformAdminInfo;
 }
 
-export async function requirePlatformAdmin(): Promise<PlatformAdminContext> {
-  const supabase = await createClient();
+interface PlatformAdminRow {
+  user_id: string;
+  scope: string;
+  mfa_required: boolean;
+  revoked_at: string | null;
+}
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export async function requirePlatformAdmin(): Promise<PlatformAdminContext> {
+  const ctx = await getSessionFromServerCookies();
+  const user = ctx?.user ?? null;
   if (!user) {
     redirect("/login?next=/admin");
   }
 
-  // platform_admins RLS: only platform admins read; non-admins get null → forbid.
-  const { data: paRow } = await supabase
-    .from("platform_admins")
-    .select("user_id, scope, mfa_required, revoked_at")
-    .eq("user_id", user.id)
-    .is("revoked_at", null)
-    .maybeSingle();
+  const paRow = await queryOne<PlatformAdminRow>(
+    `select user_id, scope, mfa_required, revoked_at
+       from public.platform_admins
+      where user_id = $1
+        and revoked_at is null
+      limit 1`,
+    [user.id],
+  );
 
   if (!paRow) {
     redirect("/admin/forbidden");
   }
 
-  // Quem TEM fator prova nesta sessão, exigido ou não pela política — a mesma
-  // regra de `mfaEmDivida`. Os fatores vêm do `getUser()` acima, já validado no
-  // servidor: nenhuma leitura a mais.
-  const temFator = !!user.factors?.some((f) => f.factor_type === "totp" && f.status === "verified");
-  if (paRow.mfa_required || temFator) {
-    const { data: aalData } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aalData?.currentLevel !== "aal2") await desafioDeMfa();
+  // MFA TOTP fica fora da v1 (`mfaEmDividaEstrita()` retorna false até a fase de MFA).
+  // Mantém a checagem condicionada a `paRow.mfa_required` para preservar o contrato
+  // de `requirePlatformAdminEscrita()` (que impõe a dívida estrita com código nomeado).
+  if (paRow.mfa_required && (await mfaEmDividaEstrita())) {
+    await desafioDeMfa();
   }
 
   return {

@@ -25,6 +25,7 @@ import {
 } from "@/lib/ai/rag/extractors/markdown";
 import { extractPdfText, PdfExtractError } from "@/lib/ai/rag/extractors/pdf";
 import { extractCsvText, CsvExtractError } from "@/lib/ai/rag/extractors/csv";
+import { storageFrom } from "@/lib/storage";
 
 /** Bucket privado onde os arquivos de conhecimento vivem (nome histórico). */
 export const BUCKET_DE_CONHECIMENTO = "ai-policy";
@@ -115,8 +116,7 @@ export async function extrairTextoDoArquivo(
   }
 
   const admin = createAdminClient();
-  const { data: blob, error } = await admin.storage
-    .from(opcoes?.bucket ?? BUCKET_DE_CONHECIMENTO)
+  const { data: blob, error } = await storageFrom(opcoes?.bucket ?? BUCKET_DE_CONHECIMENTO, admin)
     .download(blobPath);
 
   if (error || !blob) {

@@ -23,12 +23,12 @@
  * preferências não são tocados.
  */
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
 import { loadAuthUser } from "@/lib/auth/server";
 import { CHAVE_DA_CAMADA, type EscolhaDaCamada } from "@/lib/agenda/preferencia-da-camada";
 import { escolhaDaCamadaSchema } from "@/lib/schemas/agenda";
 import { supportWriteError } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
-import { createClient } from "@/lib/supabase/server";
 
 /**
  * Códigos, e não frases: a tela traduz (pt-BR/es/en) — a mesma régua das outras
@@ -50,17 +50,17 @@ export async function definirCamadaDatasDosNegocios(
   if (!user) return { ok: false, erro: "sessao" };
   if (supportWriteError(user.support)) return { ok: false, erro: "somente_leitura" };
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({
+  const res = await updateUserMetadata({
+    userId: user.id,
     data: { [CHAVE_DA_CAMADA]: parsed.data },
   });
   // #3696: o `getUser` vai para o cache curto; outra aba (ou o próximo render do
   // RSC da Agenda) leria o metadata velho e a camada voltaria desligada.
   invalidarUsuario(user.id);
-  if (error) {
-    logger.error("[camada-datas] updateUser falhou", {
+  if (!res.ok) {
+    logger.error("[camada-datas] updateUserMetadata falhou", {
       user_id: user.id,
-      error: error.message,
+      error: res.error ?? "update_failed",
     });
     return { ok: false, erro: "falha" };
   }

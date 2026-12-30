@@ -27,6 +27,7 @@ import { ipEhEspecial } from '@/lib/automation/outbound-ip';
 import { isMediaPathOwnedBy } from '@/lib/messaging/media/upload-validation';
 
 import { formatoDeImagemPorUrl } from './imagem-por-url';
+import { storageFrom } from "@/lib/storage";
 
 export const TETO_DE_BYTES_DA_IMAGEM = 5 * 1024 * 1024;
 export const TIMEOUT_DO_DOWNLOAD_MS = 8000;
@@ -284,8 +285,7 @@ export async function guardarImagemNaConversa(
   if (!isMediaPathOwnedBy(storagePath, entrada.tenantId, entrada.conversationId)) {
     return { ok: false, motivo: 'caminho_invalido' };
   }
-  const { error } = await admin.storage
-    .from(BUCKET_DA_CONVERSA)
+  const { error } = await storageFrom(BUCKET_DA_CONVERSA, admin)
     .upload(storagePath, entrada.bytes, { contentType: entrada.mime, upsert: false });
   if (error && !/already exists/i.test(error.message) && error.statusCode !== '409') {
     return { ok: false, motivo: 'storage_falhou' };

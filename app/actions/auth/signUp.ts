@@ -1,9 +1,10 @@
 "use server";
 
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
-import { createClient } from "@/lib/supabase/server";
+import { setAuthCookiesOnStore } from "@/lib/auth/engine/cookies";
+import { signUp as signUpWithEngine } from "@/lib/auth/engine/service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { moduloLigado } from "@/lib/instalacao/modulos";
 import { cadastroExigeEscolhaDePlano, lerPlanosDoCadastro } from "@/lib/cobranca/cadastro";
@@ -18,7 +19,6 @@ import {
 import { verifyInviteToken } from "@/lib/auth/invite-token";
 import { validarSenhaComContexto } from "@/lib/auth/senha-contextual";
 import { parseAcceptLanguage } from "@/lib/i18n/idiomas";
-import { criarContaDeConvite, lerConfigPublicaDoGoTrue } from "@/lib/auth/convite-no-gotrue";
 import { modoDeCadastro } from "@/lib/auth/politica-de-cadastro";
 import { audit, hashEmail } from "@/lib/audit";
 import { authRateLimited, AUTH_LIMITS } from "@/lib/auth/rate-limit";
@@ -218,176 +218,68 @@ export async function signUp(
     }
   }
 
-  // ── O GoTrue com o cadastro público FECHADO (#1653) ──────────────────────────
-  //
-  // Com `disable_signup` ligado no GoTrue — é o que fecha `POST /auth/v1/signup`
-  // para quem tem a anon key do navegador, o buraco que esta issue abre — o
-  // `supabase.auth.signUp()` de baixo também é recusado, inclusive para quem
-  // TEM convite. Só se entra aqui quando o próprio GoTrue diz que está fechado
-  // (`GET /auth/v1/settings`, público); nos outros casos — instalação aberta e
-  // até `so_convite` que ainda não sincronizou — o caminho de baixo continua
-  // exatamente o de antes.
-  //
-  // A ordem em relação à trava de política acima continua sendo a mesma: sem
-  // convite válido não se chega aqui.
-  if (convite !== null && (await lerConfigPublicaDoGoTrue())?.disable_signup === true) {
-    const criada = await criarContaDeConvite({
-      email: parsed.data.email,
-      password: parsed.data.password,
-      inviteToken: convite,
-      fullName: (parsed.data as SignupComConviteInput).full_name,
-      emailRedirectTo: `${origin}/auth/confirm?type=signup`,
-    });
+  const userMetadata: Record<string, unknown> = convite
+    ? {
+        invite_token: convite,
+        full_name: (parsed.data as SignupComConviteInput).full_name,
+      }
+    : {
+        org_name: (parsed.data as SignupInput).org_name,
+        ...(planoEscolhido ? { cobranca_plan_id: planoEscolhido } : {}),
+        ...(codigoDeIndicacao ? { indicacao_codigo: codigoDeIndicacao } : {}),
+        ...metadadosDasPistas(pistas),
+      };
 
-    if (!criada.ok) {
-      await audit({
-        action: "auth.signup_failed",
-        metadata: {
-          email_hash: hashEmail(parsed.data.email),
-          // Mesmos motivos do caminho de baixo, para a trilha continuar
-          // distinguível sem mapa novo: `conta_ja_existe_com_convite` já é o
-          // vocabulário de quem chega com convite na mão.
-          reason: criada.motivo === "conta_ja_existe" ? "conta_ja_existe_com_convite" : criada.motivo,
-          detalhe: criada.detalhe ?? null,
-          via: "admin_convite",
-        },
-        requestId,
-        ip,
-        userAgent,
-      });
-      if (criada.motivo === "conta_ja_existe") return { ok: false, error: "conta_ja_existe" };
-      if (criada.motivo === "rate_limited") return { ok: false, error: "rate_limited" };
-      if (criada.motivo === "email_de_confirmacao_falhou") return { ok: false, error: "email_indisponivel" };
-      return { ok: false, error: "signup_failed" };
-    }
-
-    await audit({
-      action: "auth.signup_requested",
-      metadata: { email_hash: hashEmail(parsed.data.email), via: "admin_convite" },
-      requestId,
-      ip,
-      userAgent,
-    });
-    return { ok: true, sessao_ativa: criada.sessao_ativa };
-  }
-
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.signUp({
+  const result = await signUpWithEngine({
     email: parsed.data.email,
     password: parsed.data.password,
-    options: {
-      // Ver comentário equivalente em requestPasswordReset.ts: ?type=signup
-      // sobrevive ao redirect do GoTrue e é o que distingue este fluxo do de
-      // recovery quando a verificação chega via `code` (PKCE), não `token_hash`.
-      emailRedirectTo: `${origin}/auth/confirm?type=signup`,
-      // O convite é revalidado no servidor mesmo tendo sido validado ao montar
-      // a tela: o campo de e-mail do formulário é adulterável no cliente, e a
-      // decisão que importa acontece com o e-mail JÁ confirmado pelo provedor.
-      // `full_name` vai junto no convite: sem ele a pessoa entra na equipe sem
-      // nome e aparece como um pedaço de identificador em toda tela que a
-      // nomeia. No caminho sem convite ele não existe — ali quem dá o nome é o
-      // onboarding, que o convidado não percorre.
-      data: convite
-        ? {
-            invite_token: convite,
-            full_name: (parsed.data as SignupComConviteInput).full_name,
-          }
-        : {
-            org_name: (parsed.data as SignupInput).org_name,
-            ...(planoEscolhido ? { cobranca_plan_id: planoEscolhido } : {}),
-            // O link de indicação (`?indica=`) segue até o provisionamento, que
-            // grava a atribuição no cadastro da empresa nova.
-            ...(codigoDeIndicacao ? { indicacao_codigo: codigoDeIndicacao } : {}),
-            ...metadadosDasPistas(pistas),
-          },
-    },
+    userMetadata,
+    origin,
+    autoConfirm: process.env.AUTH_AUTO_CONFIRM === "true",
   });
 
-  if (error) {
-    if (error.status === 429) return { ok: false, error: "rate_limited" };
-
-    // ── O BECO SEM SAÍDA DE QUEM JÁ TEM CONTA ────────────────────────────
-    //
-    // Medido em produção em 2026-09-10: quem foi revogado e recebeu convite
-    // novo chega aqui, porque já tem conta. O GoTrue devolve
-    // "User already registered", e a tela dizia "Não foi possível criar a
-    // conta. Tente novamente." — instrução impossível: tentar de novo nunca
-    // vai funcionar. A pessoa tentou TRÊS vezes; está nas três linhas de
-    // `auth.signup_failed` da trilha.
-    //
-    // O caminho certo existe e é curto (entrar e aceitar o convite), mas a
-    // tela não levava até ele.
-    //
-    // ⚠️ POR QUE ISTO NÃO FURA A ANTI-ENUMERAÇÃO. O cabeçalho desta função
-    // explica que e-mail já cadastrado recebe a MESMA resposta de sucesso,
-    // para ninguém descobrir quem tem conta aqui testando endereços. A regra
-    // continua inteira: este ramo só existe quando há um CONVITE ASSINADO
-    // para este e-mail. Quem tem o convite já sabe que este endereço foi
-    // convidado — a assinatura é a prova. Sem convite, `convite` é `null` e a
-    // resposta segue sendo `signup_failed`, indistinguível como antes.
-    const jaExiste = /already\s*registered|already\s*exists/i.test(error.message);
-    if (jaExiste && convite !== null) {
-      await audit({
-        action: "auth.signup_failed",
-        metadata: {
-          email_hash: hashEmail(parsed.data.email),
-          reason: "conta_ja_existe_com_convite",
-        },
-        requestId,
-        ip,
-        userAgent,
-      });
-      return { ok: false, error: "conta_ja_existe" };
-    }
-
-    // ── A SENHA LONGA DEMAIS TAMBÉM TEM CAUSA PRÓPRIA ─────────────────────
-    //
-    // O schema já recusa acima de 72 bytes (#4313), mas a régua daqui e a do
-    // GoTrue podem divergir numa versão futura — e aí a tela voltaria a dizer
-    // "Não foi possível criar a conta. Tente novamente.", que não diz o que
-    // corrigir. Causa conhecida tem código próprio: `password_too_long`, a
-    // mesma frase de campo que a tela de nova senha mostra.
-    if (/cannot be longer than 72 characters/i.test(error.message)) {
-      await audit({
-        action: "auth.signup_failed",
-        metadata: {
-          email_hash: hashEmail(parsed.data.email),
-          reason: "senha_longa_demais",
-        },
-        requestId,
-        ip,
-        userAgent,
-      });
-      return { ok: false, error: "password_too_long" };
-    }
-
+  if (!result.ok) {
     await audit({
       action: "auth.signup_failed",
       metadata: {
         email_hash: hashEmail(parsed.data.email),
-        reason: error.message,
+        reason: result.reason ?? result.error,
       },
       requestId,
       ip,
       userAgent,
     });
-    // Medido numa VPS v1.85.0: GoTrue sem SMTP devolve 500 "Error sending
-    // confirmation email", e a tela mandava "Tente novamente" — seis vezes na
-    // trilha, nenhuma podia dar certo. Não fura a anti-enumeração: conta que já
-    // existe recebe sucesso ofuscado sem e-mail, então nunca chega aqui.
-    if (/error sending/i.test(error.message)) return { ok: false, error: "email_indisponivel" };
+    if (result.error === "email_unavailable") {
+      return { ok: false, error: "email_indisponivel" };
+    }
     return { ok: false, error: "signup_failed" };
+  }
+
+  if (result.alreadyExists && convite !== null) {
+    await audit({
+      action: "auth.signup_failed",
+      metadata: {
+        email_hash: hashEmail(parsed.data.email),
+        reason: "conta_ja_existe_com_convite",
+      },
+      requestId,
+      ip,
+      userAgent,
+    });
+    return { ok: false, error: "conta_ja_existe" };
+  }
+
+  if (result.sessionCreated && result.tokens) {
+    setAuthCookiesOnStore(await cookies(), result.tokens);
   }
 
   await audit({
     action: "auth.signup_requested",
-    actorUserId: data.user?.id ?? null,
+    actorUserId: result.user?.id ?? null,
     metadata: {
       email_hash: hashEmail(parsed.data.email),
-      // identities=[] é resposta ofuscada de conta existente, sem autorização
-      // para registrar intenção em nome daquela pessoa.
-      ...(planoDaContratacao && (data.user?.identities?.length ?? 0) > 0
-        ? { contratacao: criarIntencaoDeContratacao(data.user!.id, planoDaContratacao) }
+      ...(!result.alreadyExists && planoDaContratacao && result.user
+        ? { contratacao: criarIntencaoDeContratacao(result.user.id, planoDaContratacao) }
         : {}),
     },
     requestId,
@@ -395,8 +287,5 @@ export async function signUp(
     userAgent,
   });
 
-  // `data.session` é o único sinal confiável de que o provedor não vai mandar
-  // e-mail nenhum: ele vem preenchido exatamente quando a confirmação está
-  // desligada (ou já resolvida) e o GoTrue devolveu tokens junto do usuário.
-  return { ok: true, sessao_ativa: data.session !== null };
+  return { ok: true, sessao_ativa: result.sessionCreated };
 }

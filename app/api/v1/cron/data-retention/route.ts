@@ -107,6 +107,7 @@ import {
 } from "@/lib/prospecting/arquivos-orfaos-da-abordagem";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { lerPaginado } from "@/lib/supabase/pagina";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -1173,7 +1174,7 @@ export function fonteDaProspeccaoDoAdmin(
     },
 
     storageDaAbordagem(_organizationId) {
-      const bucket = admin.storage.from(BUCKET_DOS_ARQUIVOS_DA_ABORDAGEM);
+      const bucket = storageFrom(BUCKET_DOS_ARQUIVOS_DA_ABORDAGEM, admin);
       const cliente: ClienteDeStorageDaAbordagem = {
         async list(prefixo) {
           const arquivos: ArquivoDaAbordagemNoBucket[] = [];

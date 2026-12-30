@@ -259,14 +259,14 @@ function clienteFalso() {
       // `fn_limite_do_plano` → null = sem limite de assentos nesta instalação.
       return { data: null, error: null };
     },
-    auth: {
-      admin: {
-        getUserById: async (id: string) => ({ data: { user: { email: `${id}@membro.test` } } }),
-      },
-    },
   } as never;
 }
 
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: {
+    getUserById: async (id: string) => ({ id, email: `${id}@membro.test` }),
+  },
+}));
 import { sendOnboardingInvites } from "@/app/actions/onboarding/sendOnboardingInvites";
 import { GET as listarConvites } from "@/app/api/v1/team/invites/route";
 import { POST as revogarConvite } from "@/app/api/v1/team/invites/[id]/revoke/route";

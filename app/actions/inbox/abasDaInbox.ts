@@ -16,6 +16,7 @@ import { revalidatePath } from "next/cache";
 
 import { audit } from "@/lib/audit";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { getSessionFromServerCookies, updateUserMetadata } from "@/lib/auth/engine/service";
 import { loadAuthUser } from "@/lib/auth/server";
 import { supportWriteError } from "@/lib/impersonate/support";
 import {
@@ -26,7 +27,6 @@ import {
   type AbaDaPessoa,
 } from "@/lib/inbox/abas-da-inbox";
 import { logger } from "@/lib/logger";
-import { createClient } from "@/lib/supabase/server";
 
 /** Códigos, e não frases: a tela traduz — a mesma régua da lateral. */
 export type ErroDasAbasDaInbox = "sessao" | "somente_leitura" | "validacao" | "falha";
@@ -48,16 +48,16 @@ export async function salvarAbasDaInbox(input: AbaDaPessoa[]): Promise<RespostaD
   // sempre a lista completa, com pelo menos uma aba visível.
   const abas = normalizarAbas(parsed.data);
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({
+  const res = await updateUserMetadata({
+    userId: authUser.id,
     data: { [CHAVE_DAS_ABAS]: abas },
   });
   // #3696: o `getUser` vai para o cache curto; outra sessão da pessoa leria o metadata velho.
   invalidarUsuario(authUser.id);
-  if (error) {
-    logger.error("[inbox-abas] updateUser falhou", {
+  if (!res.ok) {
+    logger.error("[inbox-abas] updateUserMetadata falhou", {
       user_id: authUser.id,
-      error: error.message,
+      error: res.error ?? "update_failed",
     });
     return { ok: false, erro: "falha" };
   }
@@ -92,14 +92,15 @@ export async function carregarAbasDaInbox(): Promise<{ ok: boolean; abas: AbaDaP
   const authUser = await loadAuthUser();
   if (!authUser) return { ok: false, abas: lerAbasDaInbox(undefined) };
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.getUser();
-  if (error) {
-    logger.warn("[inbox-abas] getUser falhou ao ler a preferência — usando o padrão", {
+  try {
+    const ctx = await getSessionFromServerCookies();
+    if (!ctx) return { ok: false, abas: lerAbasDaInbox(undefined) };
+    return { ok: true, abas: lerAbasDaInbox(ctx.user.user_metadata ?? undefined) };
+  } catch (err) {
+    logger.warn("[inbox-abas] leitura da sessão falhou ao ler a preferência — usando o padrão", {
       user_id: authUser.id,
-      error: error.message,
+      error: err instanceof Error ? err.message : String(err),
     });
     return { ok: false, abas: lerAbasDaInbox(undefined) };
   }
-  return { ok: true, abas: lerAbasDaInbox(data.user?.user_metadata ?? undefined) };
 }

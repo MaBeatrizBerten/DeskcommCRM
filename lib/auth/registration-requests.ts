@@ -15,6 +15,7 @@
  * RLS pudesse usar, e a tabela não tem policy nenhuma. O `userId` vem sempre de
  * sessão validada (`getUser()`), nunca do corpo de uma requisição.
  */
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 export type EstadoDoPedido = "pending" | "approved" | "rejected";
@@ -84,10 +85,10 @@ export async function listPendingRegistrationRequests(): Promise<PedidoPendente[
   // pedido some junto com a conta (`on delete cascade`).
   return Promise.all(
     linhas.map(async (linha) => {
-      const { data: auth } = await admin.auth.admin.getUserById(linha.user_id);
+      const user = await adminAuth.getUserById(linha.user_id);
       return {
         id: linha.id,
-        email: auth.user?.email ?? null,
+        email: user?.email || null,
         organizationName: linha.requested_organization_name,
         createdAt: linha.created_at,
       };

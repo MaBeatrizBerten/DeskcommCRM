@@ -1,6 +1,7 @@
 import { type NextRequest } from "next/server";
 import { z } from "zod";
 import { falhaDaEscritaDePlatformAdmin, requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
@@ -72,11 +73,11 @@ export async function GET(
   // Load actor info from auth.users if actor_user_id present
   let actor: { id: string; email: string | null } | null = null;
   if (entry.actor_user_id) {
-    const { data: userData } = await admin.auth.admin.getUserById(entry.actor_user_id);
-    if (userData?.user) {
+    const user = await adminAuth.getUserById(entry.actor_user_id);
+    if (user) {
       actor = {
-        id: userData.user.id,
-        email: userData.user.email ?? null,
+        id: user.id,
+        email: user.email || null,
       };
     }
   }

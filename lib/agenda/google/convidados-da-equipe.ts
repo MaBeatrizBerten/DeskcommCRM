@@ -22,6 +22,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { normalizarConvidadosDaEquipe } from "@/lib/agenda/convidados-da-equipe";
 
 export interface ConvidadoDaEquipe {
@@ -139,39 +140,25 @@ export async function emailsDeQuemSaiuDoEvento(
     .eq("provider", "google_calendar");
   if (erroContas) throw new Error("Falha ao conferir quem saiu do evento.");
   const emails = ((contas ?? []) as Array<{ account_email: string | null }>).map((c) => c.account_email);
-  const admin = resolveAdmin(db);
-  for (const id of admin ? sairam : []) {
-    const { data, error: erroUsuario } = await admin!.getUserById(id);
-    if (erroUsuario) throw new Error("Falha ao conferir quem saiu do evento.");
-    emails.push(data.user?.email ?? null);
+  for (const id of sairam) {
+    const user = await adminAuth.getUserById(id);
+    emails.push(user?.email || null);
   }
   return emails.filter((e): e is string => Boolean(e?.trim()));
 }
 
-/** O e-mail de login (GoTrue), que é o último recurso antes de desistir. */
+/** O e-mail de login, que é o último recurso antes de desistir. */
 async function emailDeLogin(
-  db: SupabaseClient,
+  _db: SupabaseClient,
   userId: string,
 ): Promise<{ email: string; nome: string | null } | null> {
   try {
-    const admin = resolveAdmin(db);
-    if (!admin) return null;
-    const { data, error } = await admin.getUserById(userId);
-    if (error || !data?.user || data.user.id !== userId) return null;
-    const email = typeof data.user.email === "string" ? data.user.email.trim() : "";
+    const user = await adminAuth.getUserById(userId);
+    if (!user || user.id !== userId) return null;
+    const email = typeof user.email === "string" ? user.email.trim() : "";
     if (!EMAIL_VALIDO.test(email)) return null;
-    return { email, nome: nomeDoUsuario(data.user.user_metadata) };
+    return { email, nome: nomeDoUsuario(user.user_metadata) };
   } catch {
     return null;
   }
-}
-
-/** O `auth.admin` só existe no client service-role; stub de teste não tem. */
-function resolveAdmin(
-  db: SupabaseClient,
-): { getUserById: SupabaseClient["auth"]["admin"]["getUserById"] } | null {
-  const auth = (db as { auth?: { admin?: { getUserById?: unknown } } }).auth;
-  const admin = auth?.admin;
-  if (!admin || typeof admin.getUserById !== "function") return null;
-  return admin as { getUserById: SupabaseClient["auth"]["admin"]["getUserById"] };
 }

@@ -14,7 +14,7 @@ import { redirect } from "next/navigation";
 import { verifyInviteToken } from "@/lib/auth/invite-token";
 import { authRateLimited, AUTH_LIMITS } from "@/lib/auth/rate-limit";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { AcceptInviteForm } from "./AcceptInviteForm";
 import { IdiomaProvider } from "@/lib/i18n/IdiomaProvider";
 import { idiomaDoVisitante } from "@/lib/i18n/idiomaAnonimo";
@@ -36,10 +36,7 @@ export default async function AcceptInvitePage({ params }: PageProps) {
   // abaixo (inclusive as de erro) precisa do mesmo idioma — quem ainda não tem
   // conta cai no ramo sem `user` e usa o `Accept-Language` do navegador antes
   // do padrão (`idiomaDoVisitante`).
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = (await getSessionFromServerCookies())?.user ?? null;
   const idioma = await idiomaDoVisitante(
     (user?.user_metadata?.locale as string | undefined) ?? null,
   );

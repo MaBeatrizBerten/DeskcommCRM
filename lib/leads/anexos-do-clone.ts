@@ -54,6 +54,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 /** O bucket dos anexos de campo do negócio (`crm_lead_attachments`). */
 const BUCKET = "internal-media";
@@ -131,7 +132,7 @@ export type CopiarObjetoDoStorage = (
 ) => Promise<{ error: { message: string } | null }>;
 
 function copiarPeloAdmin(): CopiarObjetoDoStorage {
-  return (de, para) => createAdminClient().storage.from(BUCKET).copy(de, para);
+  return (de, para) => storageFrom(BUCKET).copy(de, para);
 }
 
 /**

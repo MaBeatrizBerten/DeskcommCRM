@@ -26,10 +26,10 @@
 import { z } from "zod";
 
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
 import { loadAuthUser } from "@/lib/auth/server";
 import { supportWriteError } from "@/lib/impersonate/support";
 import { logger } from "@/lib/logger";
-import { createClient } from "@/lib/supabase/server";
 import { CHAVE_DO_FILTRO_DAS_TAREFAS } from "@/lib/tarefas/preferencia-do-filtro";
 
 /**
@@ -62,17 +62,17 @@ export async function definirFiltroDasTarefas(
   if (!user) return { ok: false, erro: "sessao" };
   if (supportWriteError(user.support)) return { ok: false, erro: "somente_leitura" };
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({
+  const res = await updateUserMetadata({
+    userId: user.id,
     data: { [CHAVE_DO_FILTRO_DAS_TAREFAS]: parsed.data },
   });
   // O `getUser` vai para o cache curto: sem invalidar, o próximo render do RSC
   // leria o metadata velho e a tela voltaria ao filtro anterior.
   invalidarUsuario(user.id);
-  if (error) {
-    logger.error("[filtro-das-tarefas] updateUser falhou", {
+  if (!res.ok) {
+    logger.error("[filtro-das-tarefas] updateUserMetadata falhou", {
       user_id: user.id,
-      error: error.message,
+      error: res.error ?? "update_failed",
     });
     return { ok: false, erro: "falha" };
   }

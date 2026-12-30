@@ -25,6 +25,17 @@ import { isPublicPath } from "@/lib/auth/public-paths";
 import type { Role } from "@/lib/auth/types";
 import { checkRateLimit } from "@/lib/ai/dispatcher/rate-limit";
 import { isServiceRoleConfigured } from "@/lib/audit";
+const getUserByIdEspiao = vi.hoisted(() =>
+  vi.fn(async (id: string) => ({
+    id,
+    email: `${id.slice(0, 8)}@falso.test`,
+    user_metadata: { full_name: `Nome ${id.slice(0, 4)}` },
+    last_sign_in_at: null,
+  })),
+);
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: getUserByIdEspiao },
+}));
 import { loadAuthUser } from "@/lib/auth/server";
 import { requireRole } from "@/lib/auth/require-role";
 import { validateBearerToken } from "@/lib/mcp/auth";
@@ -176,22 +187,6 @@ function novoFalso() {
  * propósito, para o teste ver se ele sai no token (não deve sair). Cada consulta fica
  * registrada em `getUserByIdEspiao.mock.calls`, para o teste provar quem foi pedido.
  */
-const getUserByIdEspiao = vi.fn(async (id: string) => ({
-  data: {
-    user: {
-      id,
-      email: `${id.slice(0, 8)}@falso.test`,
-      user_metadata: { full_name: `Nome ${id.slice(0, 4)}` },
-      last_sign_in_at: null,
-    },
-  },
-}));
-
-/**
- * Ids que o `auth.admin` recebeu — pela consulta única (#4326) ou, em rotas
- * antigas, pelo `getUserById` por pessoa. O teste vigia os DOIS caminhos: o que
- * importa é que nenhum id da outra organização seja pedido a ninguém.
- */
 const consultadosNaRpc: string[] = [];
 
 function clienteAdminComNomes(clienteFalso: unknown) {
@@ -209,7 +204,6 @@ function clienteAdminComNomes(clienteFalso: unknown) {
         error: null,
       };
     },
-    auth: { admin: { getUserById: getUserByIdEspiao } },
   };
 }
 

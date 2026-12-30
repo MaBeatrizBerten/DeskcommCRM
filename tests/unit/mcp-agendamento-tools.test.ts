@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+const getUserByIdMcp = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: getUserByIdMcp },
+}));
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -510,6 +514,10 @@ describe("guest_email nas ferramentas de marcação (#2062)", () => {
     Object.values(MEMBROS).flat().map((m) => [m.user_id, m.email] as const),
   );
   function supabaseDaEquipe(): SupabaseClient {
+    getUserByIdMcp.mockReset().mockImplementation(async (id: string) => ({
+      id,
+      email: EMAIL_POR_ID.get(id) ?? "",
+    }));
     return {
       from: (tabela: string) => {
         expect(tabela).toBe("user_organizations");
@@ -529,14 +537,6 @@ describe("guest_email nas ferramentas de marcação (#2062)", () => {
             }).then(ok),
         };
         return q;
-      },
-      auth: {
-        admin: {
-          getUserById: async (id: string) => ({
-            data: { user: { id, email: EMAIL_POR_ID.get(id) } },
-            error: null,
-          }),
-        },
       },
     } as unknown as SupabaseClient;
   }

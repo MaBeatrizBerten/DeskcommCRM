@@ -47,6 +47,7 @@ import {
 import { logger } from "@/lib/logger";
 import { cabecalhosDoArquivo } from "@/lib/messaging/media/midia-no-navegador";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -72,8 +73,7 @@ export async function GET(
   }
 
   const caminho = caminhoDoAvatar(alvo.userId, alvo.arquivoId);
-  const { data, error } = await createAdminClient()
-    .storage.from(BUCKET_DO_AVATAR_DO_PERFIL)
+  const { data, error } = await storageFrom(BUCKET_DO_AVATAR_DO_PERFIL)
     .download(caminho);
 
   if (error || !data) {

@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 
 import { TrocaSenhaProvisoriaForm } from "@/components/auth/TrocaSenhaProvisoriaForm";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { idiomaDoVisitante } from "@/lib/i18n/idiomaAnonimo";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { tituloDaTelaPublica } from "@/lib/i18n/titulo-da-tela-publica";
@@ -22,10 +22,7 @@ export const dynamic = "force-dynamic";
 export const generateMetadata = () => tituloDaTelaPublica((t) => t("Trocar senha"));
 
 export default async function TrocarSenhaPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = (await getSessionFromServerCookies())?.user ?? null;
   if (!user) redirect("/login");
 
   const idioma = await idiomaDoVisitante(

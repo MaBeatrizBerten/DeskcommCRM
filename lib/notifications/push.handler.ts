@@ -26,6 +26,7 @@ import {
 import { traduzir } from "@/lib/i18n/dicionario";
 import type { PushPayload } from "./push_payload";
 import { rotuloDoContato, SEM_NOME } from "@/lib/contacts/rotulo-do-contato";
+import { storageFrom } from "@/lib/storage";
 
 export const WEB_PUSH_INBOUND_KEY = "web-push-inbound.v1";
 
@@ -96,8 +97,7 @@ async function handleInbound(row: EventRow): Promise<HandlerResult> {
     const rotulo = rotuloDoContato(c);
     contactName = rotulo === SEM_NOME ? null : rotulo;
     if (c?.avatar_storage_path && !c.is_anonymized) {
-      const { data: signed } = await admin.storage
-        .from("whatsapp-media")
+      const { data: signed } = await storageFrom("whatsapp-media", admin)
         .createSignedUrl(c.avatar_storage_path, 300);
       icon = signed?.signedUrl ?? null;
     }

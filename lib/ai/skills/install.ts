@@ -14,6 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { insertSkillVersion, setSkillPointer, type SkillMatcher } from '../../agent-engine/agent/skills';
 import type { ParsedSkillPackage } from './package';
+import { storageFrom } from "@/lib/storage";
 
 const SKILL_ASSETS_BUCKET = 'skill-assets';
 
@@ -42,12 +43,11 @@ export async function importSkillPackage(
   const uploaded: string[] = [];
   for (const f of pkg.files) {
     const objectPath = `${organizationId}/${pkg.name}/${version.id}/${f.path}`;
-    const { error } = await deps.admin.storage
-      .from(SKILL_ASSETS_BUCKET)
+    const { error } = await storageFrom(SKILL_ASSETS_BUCKET, deps.admin)
       .upload(objectPath, Buffer.from(f.bytes), { upsert: false });
     if (error) {
       if (uploaded.length > 0) {
-        await deps.admin.storage.from(SKILL_ASSETS_BUCKET).remove(uploaded);
+        await storageFrom(SKILL_ASSETS_BUCKET, deps.admin).remove(uploaded);
       }
       console.error(
         `[install-skill] upload falhou (${objectPath}): ${error.message} — versão órfã ${version.id} fica no banco, ponteiro não move`,

@@ -56,6 +56,7 @@ import {
   podeApagarAvatarManual,
 } from "@/lib/contacts/avatar-manual";
 import { requireSupportWrite } from "@/lib/impersonate/support";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -156,8 +157,7 @@ export async function GET(
     return comIdDaRequisicao(new Response(null, { status: 404 }), requestId);
   }
 
-  const { data: signed, error } = await admin.storage
-    .from("whatsapp-media")
+  const { data: signed, error } = await storageFrom("whatsapp-media", admin)
     .createSignedUrl(row.avatar_storage_path, SIGNED_TTL_SECONDS);
 
   if (error || !signed?.signedUrl) {
@@ -293,8 +293,7 @@ export async function POST(
   // uma apagar o arquivo da outra.
   const caminho = caminhoDoAvatarManual(orgId, tipo, randomUUID());
 
-  const { error: erroUp } = await admin.storage
-    .from(BUCKET_DO_AVATAR)
+  const { error: erroUp } = await storageFrom(BUCKET_DO_AVATAR, admin)
     .upload(caminho, bytes, { contentType: tipo, upsert: false });
   if (erroUp) {
     return fail("internal_error", "Erro ao subir a imagem.", 500, { requestId });
@@ -320,14 +319,14 @@ export async function POST(
   if (erroGravacao) {
     // O banco recusou DEPOIS do upload: o arquivo novo é que vira órfão. Sem
     // `await`, como no upload de logo — o erro já foi respondido.
-    void admin.storage.from(BUCKET_DO_AVATAR).remove([caminho]);
+    void storageFrom(BUCKET_DO_AVATAR, admin).remove([caminho]);
     return fail("internal_error", "Erro ao gravar a imagem no contato.", 500, { requestId });
   }
   if (!gravadas?.length) {
     // Zero linhas: o contato foi anonimizado (ou apagado) durante o upload. O
     // arquivo recém-enviado não pode ficar no bucket com o rosto de quem pediu
     // remoção — sai na hora, e a resposta é a mesma da recusa de cima.
-    void admin.storage.from(BUCKET_DO_AVATAR).remove([caminho]);
+    void storageFrom(BUCKET_DO_AVATAR, admin).remove([caminho]);
     return fail(
       "contact_anonymized",
       "Contato anonimizado não recebe imagem: a anonimização é irreversível.",
@@ -346,7 +345,7 @@ export async function POST(
     // Cerca de prefixo, não de confiança no banco: `service_role` ignora RLS.
     podeApagarAvatarManual(atual.avatar_storage_path, orgId)
   ) {
-    void admin.storage.from(BUCKET_DO_AVATAR).remove([atual.avatar_storage_path]);
+    void storageFrom(BUCKET_DO_AVATAR, admin).remove([atual.avatar_storage_path]);
   }
 
   await audit({
@@ -449,7 +448,7 @@ export async function DELETE(
   }
 
   if (eraManual && caminhoAnterior && podeApagarAvatarManual(caminhoAnterior, orgId)) {
-    void admin.storage.from(BUCKET_DO_AVATAR).remove([caminhoAnterior]);
+    void storageFrom(BUCKET_DO_AVATAR, admin).remove([caminhoAnterior]);
   }
 
   await audit({

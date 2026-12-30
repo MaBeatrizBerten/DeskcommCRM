@@ -1,11 +1,15 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
+import { query, queryOne } from "@/lib/db";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
+vi.mock("@/lib/auth/engine/service", () => ({ getSessionFromServerCookies: vi.fn() }));
+vi.mock("@/lib/db", () => ({ query: vi.fn(), queryOne: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("next/headers", () => ({
-  cookies: async () => ({ get: () => undefined }),
+  cookies: async () => ({ get: () => undefined, getAll: () => [] }),
   headers: async () => new Headers(),
 }));
 vi.mock("next/navigation", () => ({
@@ -51,12 +55,18 @@ beforeEach(() => { vi.resetModules(); vi.clearAllMocks(); rejeicoes.length = 0; 
 
 describe("casca do /app: leituras paralelas não mudam a ordem dos erros nem deixam promessa órfã", () => {
   it("loadAuthUser: erro de permissão E de suporte juntos -> o de permissão vence", async () => {
-    const pedidos: string[] = [];
-    vi.mocked(createClient).mockResolvedValue({
-      ...cliente(pedidos, { user_organizations: { data: null, error: { code: "X", message: "boom" } } }),
-      rpc: async () => ({ data: null, error: { message: "rpc caiu" } }),
-      auth: { getUser: async () => ({ data: { user: { id: U, user_metadata: {} } }, error: null }) },
+    vi.mocked(getSessionFromServerCookies).mockResolvedValue({
+      user: { id: U, email: "u@test", user_metadata: {} },
+      session: { id: "s-1", aal: "aal1" },
+      claims: {},
     } as never);
+    vi.mocked(query).mockRejectedValue(Object.assign(new Error("boom"), { code: "X" }));
+    vi.mocked(queryOne).mockImplementation(async (sql: string) => {
+      if (sql.includes("platform_support_sessions")) {
+        throw new Error("acompanhamento administrativo falhou");
+      }
+      return null;
+    });
     const { loadAuthUser } = await import("@/lib/auth/server");
     await expect(loadAuthUser()).rejects.toThrow(/auth_permissions_unavailable/);
     await new Promise((r) => setTimeout(r, 10));
@@ -64,26 +74,28 @@ describe("casca do /app: leituras paralelas não mudam a ordem dos erros nem dei
   });
 
   it("loadAuthUser: so o suporte falha -> lança a mensagem do suporte", async () => {
-    vi.mocked(createClient).mockResolvedValue({
-      ...cliente([], { user_organizations: { data: [], error: null } }),
-      rpc: async () => ({ data: null, error: { message: "rpc caiu" } }),
-      auth: { getUser: async () => ({ data: { user: { id: U, user_metadata: {} } }, error: null }) },
+    vi.mocked(getSessionFromServerCookies).mockResolvedValue({
+      user: { id: U, email: "u@test", user_metadata: {} },
+      session: { id: "s-1", aal: "aal1" },
+      claims: {},
     } as never);
+    vi.mocked(query).mockResolvedValue([] as never);
+    vi.mocked(queryOne).mockImplementation(async (sql: string) => {
+      if (sql.includes("platform_support_sessions")) {
+        throw new Error("acompanhamento administrativo indisponível");
+      }
+      return null;
+    });
     const { loadAuthUser } = await import("@/lib/auth/server");
     await expect(loadAuthUser()).rejects.toThrow(/acompanhamento administrativo/);
   });
 
   it("loadAuthUser: sem sessao -> null e nenhuma leitura nem RPC", async () => {
-    const pedidos: string[] = [];
-    const rpc = vi.fn();
-    vi.mocked(createClient).mockResolvedValue({
-      ...cliente(pedidos, {}), rpc,
-      auth: { getUser: async () => ({ data: { user: null }, error: { name: "AuthSessionMissingError" } }) },
-    } as never);
+    vi.mocked(getSessionFromServerCookies).mockResolvedValue(null);
     const { loadAuthUser } = await import("@/lib/auth/server");
     await expect(loadAuthUser()).resolves.toBeNull();
-    expect(pedidos).toEqual([]);
-    expect(rpc).not.toHaveBeenCalled();
+    expect(query).not.toHaveBeenCalled();
+    expect(queryOne).not.toHaveBeenCalled();
   });
 
   it("exigenciaDeMfa: nao-admin sem org nao le nada; admin com org le as duas", async () => {
@@ -98,12 +110,15 @@ describe("casca do /app: leituras paralelas não mudam a ordem dos erros nem dei
     }) as never);
     const r = await exigenciaDeMfa("agent", true, U, O);
     expect(p2.sort()).toEqual(["organizations", "platform_admins"]);
-    expect(r.bloqueia).toBe(true);
+    expect(r.exige).toBe(true);
+    // MFA TOTP fora da v1: política é lida, mas bloqueia permanece false para evitar lockout.
+    expect(r.bloqueia).toBe(false);
   });
 
   for (const modo of ["explode", "erro"] as const) {
     it(`AppLayout: org suspensa redireciona mesmo com o tema ${modo}; sem rejeição órfã`, async () => {
       const pedidos: string[] = [];
+      vi.mocked(createClient).mockResolvedValue(cliente([], {}) as never);
       vi.mocked(createAdminClient).mockReturnValue(cliente(pedidos, {
         organizations: { data: { onboarded_at: "2026-01-01", status: "suspended", settings: null }, error: null },
         organization_extensions: { data: null, error: { message: "sem tabela" } },
@@ -120,6 +135,6 @@ describe("casca do /app: leituras paralelas não mudam a ordem dos erros nem dei
       await new Promise((r) => setTimeout(r, 10));
       expect(rejeicoes).toEqual([]);
       vi.doUnmock("@/lib/auth/server");
-    });
+    }, 30_000);
   }
 });

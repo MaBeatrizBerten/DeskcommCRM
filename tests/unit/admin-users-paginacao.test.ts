@@ -1,13 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const mocks = vi.hoisted(() => ({ requireAdmin: vi.fn(), createAdmin: vi.fn(), audit: vi.fn() }));
+const h = vi.hoisted(() => ({
+  requireAdmin: vi.fn(),
+  createAdmin: vi.fn(),
+  audit: vi.fn(),
+  listUsers: vi.fn(),
+}));
 vi.mock("@/lib/auth/requirePlatformAdmin", () => ({
-  requirePlatformAdmin: mocks.requireAdmin,
+  requirePlatformAdmin: h.requireAdmin,
   falhaDaEscritaDePlatformAdmin: vi.fn(),
 }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdmin }));
-vi.mock("@/lib/audit", () => ({ audit: mocks.audit }));
+vi.mock("@/lib/auth/engine/admin", () => ({ adminAuth: { listUsers: h.listUsers } }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: h.createAdmin }));
+vi.mock("@/lib/audit", () => ({ audit: h.audit }));
 import { GET } from "@/app/api/v1/admin/users/route";
 
 describe("GET admin/users modo página", () => {
@@ -33,19 +39,17 @@ describe("GET admin/users modo página", () => {
     const query = { order: vi.fn(), eq: vi.fn(), range };
     query.order.mockReturnValue(query);
     query.eq.mockReturnValue(query);
-    mocks.requireAdmin.mockResolvedValue({ user: { id: "admin" } });
-    mocks.createAdmin.mockReturnValue({
+    h.requireAdmin.mockResolvedValue({ user: { id: "admin" } });
+    h.listUsers.mockImplementation(async ({ page, perPage }: { page: number; perPage: number }) => ({
+      users: users.slice((page - 1) * perPage, page * perPage),
+      total: users.length,
+      page,
+      perPage,
+    }));
+    h.createAdmin.mockReturnValue({
       from: () => ({ select: () => query }),
-      auth: {
-        admin: {
-          listUsers: async ({ page, perPage }: { page: number; perPage: number }) => ({
-            data: { users: users.slice((page - 1) * perPage, page * perPage) },
-            error: null,
-          }),
-        },
-      },
     });
-    mocks.audit.mockResolvedValue(undefined);
+    h.audit.mockResolvedValue(undefined);
     const res = await GET(
       new NextRequest(
         "http://localhost/api/v1/admin/users?page=51&limit=20&order_by=email&order_dir=asc",

@@ -9,7 +9,6 @@ import { combinarInterfaces } from "@/lib/navigation/interface";
  * and then filter by `user_id` (a trusted source).
  */
 import type { SupportContext } from "@/lib/impersonate/support";
-import { readSupportContext } from "@/lib/impersonate/support";
 import {
   comCacheCurto,
   etiquetaDeOrg,
@@ -19,13 +18,16 @@ import {
   type SessaoDosCookies,
 } from "@/lib/auth/cache-curto";
 import { cookies, headers } from "next/headers";
-import { agindoPeloPoderDePlataforma } from "@/lib/auth/poder-de-plataforma";
 import { redirect } from "next/navigation";
 import { safeNext } from "@/lib/auth/safe-next";
 import { senhaProvisoriaPendente } from "@/lib/auth/senha-provisoria";
 import { estadoDoModuloComMemoPositivo } from "@/lib/instalacao/modulos";
 import { logger } from "@/lib/logger";
-import { createClient } from "@/lib/supabase/server";
+import { query, queryOne } from "@/lib/db";
+import {
+  getSessionFromServerCookies,
+  type AuthenticatedContext,
+} from "@/lib/auth/engine/service";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
   empresaExigeMfa,
@@ -40,38 +42,20 @@ import type { AuthUser, Role, UserOrgMembership, ActiveOrg } from "./types";
 
 const ACTIVE_ORG_COOKIE = "active_org";
 
-interface RawMembershipRow {
-  interface_settings?: unknown;
+interface FlatMembershipRow {
+  interface_settings: unknown;
   organization_id: string;
   role: string;
-  /** #3876: senha definida por quem administra, ainda não trocada. */
-  senha_provisoria?: boolean | null;
-  /** Só para ORDENAR — a lista decide qual organização fica ativa sem cookie. */
-  accepted_at?: string | null;
-  organizations: OrgJoin | OrgJoin[] | null;
-  /**
-   * As portas da EMPRESA, por embed PRÓPRIO (`organizations.interface_settings`,
-   * migration 0367). Ficam fora de `organizations(display_name, locale)` de
-   * propósito: aquele embed é o que a membership SEMPRE trouxe — nome e IDIOMA da
-   * empresa, lidos em toda navegação — e um jsonb novo ali faria a escolha de menu
-   * mexer no caminho de quem só precisa saber em que língua desenhar a tela.
-   */
-  interface_da_empresa: OrgJoinEmpresa | OrgJoinEmpresa[] | null;
-}
-
-interface OrgJoin {
-  display_name: string;
+  senha_provisoria: boolean | null;
+  accepted_at: Date | string | null;
+  display_name: string | null;
   locale: string | null;
   timezone: string | null;
   currency: string | null;
   country: string | null;
-  status?: string;
-  suspended_kind?: string | null;
-}
-
-/** O mesmo `organizations`, alcançado por outro embed: só as portas da EMPRESA. */
-interface OrgJoinEmpresa {
-  interface_settings?: unknown;
+  status: string | null;
+  suspended_kind: string | null;
+  empresa_interface_settings: unknown;
 }
 
 /**
@@ -166,39 +150,19 @@ async function sessaoDosCookiesDaIrequisicao(): Promise<SessaoDosCookies | null>
 }
 
 const sessaoDaRequisicao = cache(async () => {
-  const supabase = await createClient();
   const sessao = await sessaoDosCookiesDaIrequisicao();
-  /**
-   * CACHE ENTRE REQUISIÇÕES DO `getUser()` — é a maior linha do log do
-   * Supabase na issue #3696 (18,6 mil `/auth/v1/user` em ~17 h), porque toda
-   * navegação valida o mesmo token de novo.
-   *
-   * Duas travas, ambas de segurança:
-   *  - a chave é o HASH dos cookies de sessão: token rotacionado, chave nova.
-   *    Sem cookie, não há chave e a requisição segue o caminho direto;
-   *  - o `exp` do JWT é o teto (`ate`), com margem. Servir um usuário em cache
-   *    para um token vencido faria as consultas RLS seguintes levarem 401 — o
-   *    cache devolveria "autenticado" com credencial morta. Sem `exp` legível,
-   *    NÃO se cacheia (fail-open para o caminho de hoje).
-   *
-   * Só o SUCESSO é guardado: `error` é incidente, não estado — e `user: null`
-   * com erro é justamente o caso que não pode virar resposta reaproveitada.
-   */
-  const resposta =
+  const ctx: AuthenticatedContext | null =
     sessao && sessao.expiraEm !== null
       ? await comCacheCurto({
           chave: `sessao:${sessao.chave}`,
           etiquetas: [etiquetaDeSessao(sessao.chave)],
-          // A identidade também derruba a sessão: `invalidarUsuario` (sair de
-          // todos os aparelhos, MFA novo, revogação) alcança as OUTRAS sessões
-          // da pessoa, cujo cookie esta requisição não conhece.
-          etiquetasDoValor: (r) => (r.data?.user ? [etiquetaDeUsuario(r.data.user.id)] : []),
+          etiquetasDoValor: (r) => (r?.user ? [etiquetaDeUsuario(r.user.id)] : []),
           ate: sessao.expiraEm,
-          guardar: (r) => !r.error && !!r.data?.user,
-          carregar: () => supabase.auth.getUser(),
+          guardar: (r) => r !== null,
+          carregar: () => getSessionFromServerCookies(),
         })
-      : await supabase.auth.getUser();
-  return { supabase, resposta, sessao };
+      : await getSessionFromServerCookies();
+  return { ctx, sessao };
 });
 
 interface PermissoesResolvidas {
@@ -206,362 +170,231 @@ interface PermissoesResolvidas {
   memberships: UserOrgMembership[];
 }
 
-/**
- * As duas consultas de permissão mais a normalização das memberships — o
- * corpo que `loadAuthUser` sempre teve, extraído para caber inteiro atrás do
- * cache curto.
- *
- * A lista de memberships decide QUAL ORGANIZAÇÃO FICA ATIVA para quem não tem
- * o cookie `active_org` — `resolveActiveOrg` pega `organizations[0]` —, e por
- * isso a ordenação não é enfeite: ver o comentário do `order` abaixo.
- */
-async function lerPermissoes(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-  userId: string,
-): Promise<PermissoesResolvidas> {
-  // Platform admin e Org memberships consultados em paralelo no Supabase:
-  // elimina round-trip sequencial a cada requisição.
-  const [
-    { data: paRow, error: paErro },
-    { data: rawMemberships, error: membErro },
-  ] = await Promise.all([
-      supabase
-        .from("platform_admins")
-        .select("user_id, scope, revoked_at")
-        .eq("user_id", userId)
-        .is("revoked_at", null)
-        .maybeSingle(),
-      supabase
-        .from("user_organizations")
-        .select(
-          // Dois embeds do MESMO `organizations`, como manda o PostgREST quando a
-          // mesma relação aparece duas vezes: `organizations(...)` continua sendo
-          // o que a membership sempre trouxe (nome, IDIOMA e FUSO da empresa — o
-          // idioma decide a tela inteira e não pode depender de um embed que a
-          // issue #1341 acabou de engordar), e o alias traz só as portas da EMPRESA.
-          // `timezone` veio do main (fuso da organização nas listas, #1290) e convive
-          // com o alias: um embed por relação, sem renomear o que já existia.
-          "organization_id, role, interface_settings, senha_provisoria, accepted_at, organizations!user_organizations_organization_id_fkey(display_name, locale, timezone, currency, country, status, suspended_kind), interface_da_empresa:organizations!user_organizations_organization_id_fkey(interface_settings)",
-        )
-        .eq("user_id", userId)
-        .is("revoked_at", null)
-        .order("accepted_at", { ascending: true, nullsFirst: true })
-        .order("organization_id", { ascending: true }),
+async function lerPermissoes(userId: string): Promise<PermissoesResolvidas> {
+  let paRow: { user_id: string; scope: string | null; revoked_at: Date | string | null } | null;
+  let rows: FlatMembershipRow[];
+  try {
+    [paRow, rows] = await Promise.all([
+      queryOne<{ user_id: string; scope: string | null; revoked_at: Date | string | null }>(
+        `select user_id, scope, revoked_at
+           from public.platform_admins
+          where user_id = $1
+            and revoked_at is null
+          limit 1`,
+        [userId],
+      ),
+      query<FlatMembershipRow>(
+        `select uo.organization_id,
+                uo.role,
+                uo.interface_settings,
+                uo.senha_provisoria,
+                uo.accepted_at,
+                o.display_name,
+                o.locale,
+                o.timezone,
+                o.currency,
+                o.country,
+                o.status,
+                o.suspended_kind,
+                o.interface_settings as empresa_interface_settings
+           from public.user_organizations uo
+           join public.organizations o on o.id = uo.organization_id
+          where uo.user_id = $1
+            and uo.revoked_at is null
+          order by uo.accepted_at asc nulls first, uo.organization_id asc`,
+        [userId],
+      ),
     ]);
-
-  /**
-   * FALHA ALTO, não baixo.
-   *
-   * Antes, o erro destas duas queries era descartado e `rawMemberships` nulo virava
-   * `[]` — ou seja, "usuário sem organização". O resultado é que uma instabilidade do
-   * banco chega ao operador como **"você não pertence a nenhuma organização"**: as
-   * telas de admin somem, as rotas devolvem 403, e nada indica que a causa é
-   * infraestrutura.
-   *
-   * Medido em 2026-07-30: com o PostgREST devolvendo `name resolution failed` depois
-   * de um restart do Docker, TODOS os cards de admin sumiram do hub de configurações.
-   * Custou seis diagnósticos errados — build velho, processo velho, cache, filtro de
-   * papel — antes de alguém olhar a causa real.
-   *
-   * Degradar permissão em silêncio é o pior desfecho possível num caminho de auth:
-   * parece uma decisão de autorização e é um defeito de infra. Melhor estourar e
-   * mostrar erro do que renderizar uma UI mentirosa.
-   *
-   * ⚠️ E é por isso que este `throw` fica DENTRO do cache curto e não fora dele: o
-   * `comCacheCurto` não guarda o que estourou. Um erro cacheado por 30 s viraria 30 s
-   * de "todas as telas de admin sumiram" — o mesmo incidente, agora com prazo de
-   * validade.
-   */
-  if (paErro || membErro) {
-    const detalhe = (paErro ?? membErro)!;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    const code =
+      typeof err === "object" && err !== null && "code" in err
+        ? String((err as { code?: unknown }).code ?? "")
+        : undefined;
     logger.error("[auth] não foi possível resolver permissões do usuário", {
       user_id: userId,
-      onde: paErro ? "platform_admins" : "user_organizations",
-      code: detalhe.code,
-      message: detalhe.message,
+      code,
+      message,
     });
     throw new Error(
-      `auth_permissions_unavailable: ${detalhe.message} — permissões não puderam ser ` +
+      `auth_permissions_unavailable: ${message} — permissões não puderam ser ` +
         `resolvidas; a sessão NÃO foi rebaixada por decisão de autorização.`,
     );
   }
 
-  const rows = (rawMemberships ?? []) as RawMembershipRow[];
-  const memberships: UserOrgMembership[] = rows.map((row) => {
-    const orgs = row.organizations;
-    const org = Array.isArray(orgs) ? (orgs[0] ?? null) : orgs;
-    const empresas = row.interface_da_empresa;
-    const empresa = Array.isArray(empresas) ? (empresas[0] ?? null) : empresas;
-    return {
-      organization_id: row.organization_id,
-      organization_name: org?.display_name ?? "—",
-      role: row.role as Role,
-      // EMPRESA ∩ VÍNCULO (migration 0367): a empresa escolhe o universo de
-      // portas da instalação, o vínculo escolhe menos dentro dele. Até aqui o
-      // vínculo decidia sozinho, então a escolha da empresa não existia.
-      interface_settings: combinarInterfaces(empresa?.interface_settings, row.interface_settings),
-      locale: org?.locale ?? null,
-      timezone: org?.timezone ?? null,
-      currency: org?.currency ?? null,
-      country: org?.country ?? null,
-      org_status: org?.status ?? null,
-      suspended_kind: org?.suspended_kind ?? null,
-      // #3876: só `true` obriga a troca. Nulo (linha anterior a qualquer
-      // escrita nova, ou payload sem a coluna) é "não deve nada" — o passado,
-      // inclusive todo convite, continua exatamente como era.
-      senha_provisoria: row.senha_provisoria === true,
-    };
-  });
+  const memberships: UserOrgMembership[] = rows.map((row) => ({
+    organization_id: row.organization_id,
+    organization_name: row.display_name ?? "—",
+    role: row.role as Role,
+    interface_settings: combinarInterfaces(row.empresa_interface_settings, row.interface_settings),
+    locale: row.locale ?? null,
+    timezone: row.timezone ?? null,
+    currency: row.currency ?? null,
+    country: row.country ?? null,
+    org_status: row.status ?? null,
+    suspended_kind: row.suspended_kind ?? null,
+    senha_provisoria: row.senha_provisoria === true,
+  }));
 
-  return { paRow: (paRow ?? null) as PermissoesResolvidas["paRow"], memberships };
+  return {
+    paRow: paRow ? { user_id: paRow.user_id, scope: paRow.scope } : null,
+    memberships,
+  };
 }
 
-/**
- * O snapshot de PERMISSÕES da pessoa atravessando requisições por até 30 s
- * (#3696): `platform_admins` + `user_organizations` eram ~14 mil consultas em
- * ~17 h de uso, repetidas a cada navegação.
- *
- * ⚠️ A INVALIDAÇÃO É A CONDIÇÃO DE EXISTIR. Toda escrita de vínculo (revogar,
- * reativar, trocar papel, mexer na interface do membro, aceitar convite), toda
- * mudança de estado da organização (suspender/reativar) e toda sessão de
- * acompanhamento começada ou encerrada chamam `invalidarUsuario`/
- * `invalidarOrg` no mesmo gesto. Quem escrever um caminho NOVO de vínculo
- * precisa fazer o mesmo — a cerca
- * `tests/unit/acesso-revogado-nao-espera-o-cache.test.ts` percorre estes
- * arquivos e reprova quem esquecer.
- *
- * ⚠️ E O PODER DE PLATAFORMA POSITIVO NÃO É CACHEADO (`guardar`). Um grant só
- * nasce e só morre por SQL direto — a rota de `platform_admins` é 405 por
- * projeto (Spec 01 §3.4 T-04) —, logo não existe invalidação confiável para
- * ele. Guardar a AUSÊNCIA é seguro por construção: um "não é admin" obsoleto
- * só pode NEGAR, nunca conceder. O preço é o platform admin pagar as duas
- * consultas a cada requisição; o ganho é não existir janela em que um grant
- * revogado por DBA continue valendo.
- */
 const permissoesDoUsuario = cache(
-  async (
-    userId: string,
-    supabase: Awaited<ReturnType<typeof createClient>>,
-  ): Promise<PermissoesResolvidas> =>
+  async (userId: string): Promise<PermissoesResolvidas> =>
     comCacheCurto({
       chave: `permissoes:${userId}`,
       etiquetas: [etiquetaDeUsuario(userId)],
-      // As orgs só se conhecem DEPOIS da consulta, e é por elas que a
-      // suspensão de uma empresa (que muda `org_status` de todos os membros)
-      // derruba o snapshot de cada um com um `invalidarOrg` só.
       etiquetasDoValor: (p) => p.memberships.map((m) => etiquetaDeOrg(m.organization_id)),
       guardar: (p) => p.paRow === null,
-      carregar: () => lerPermissoes(supabase, userId),
+      carregar: () => lerPermissoes(userId),
     }),
 );
 
-/**
- * O contexto de acompanhamento administrativo (`fn_support_context`), também
- * curto — 6,4 mil chamadas em ~17 h no relato da issue.
- *
- * A chave leva a SESSÃO junto do usuário, e não só o usuário: a RPC resolve
- * `auth.session_id`, então o mesmo admin em duas sessões (uma acompanhando,
- * outra não) tem dois contextos diferentes. Sem a chave de sessão, o cache
- * misturaria os dois — exatamente o tipo de vazamento que um cache de
- * autorização não pode ter.
- *
- * Invalidado por identidade (`invalidarUsuario`, no início e no fim do
- * acompanhamento) e por sessão (`invalidarSessao`, na saída).
- */
+interface RawSupportRow {
+  id: string;
+  organization_id: string;
+  actor_user_id: string;
+  auth_session_id: string;
+  previous_organization_id: string | null;
+  expires_at: Date | string;
+  name: string;
+  locale: string | null;
+  access_mode: "full" | "support_readonly";
+  status: "active" | "expired" | "revoked";
+}
+
+async function lerSuporte(userId: string, sessionId: string): Promise<SupportContext | null> {
+  const row = await queryOne<RawSupportRow>(
+    `select s.id,
+            s.organization_id,
+            s.actor_user_id,
+            s.auth_session_id,
+            s.previous_organization_id,
+            s.expires_at,
+            o.display_name as name,
+            o.locale,
+            case
+              when s.access_mode = 'support_readonly' or coalesce(p.scope, '') <> 'full'
+                then 'support_readonly'
+              else 'full'
+            end as access_mode,
+            case
+              when s.expires_at <= now() then 'expired'
+              when p.user_id is null
+                or a.id is null
+                or a.revoked_at is not null
+                or (a.not_after is not null and a.not_after <= now())
+                or o.status <> 'active'
+                then 'revoked'
+              else 'active'
+            end as status
+       from public.platform_support_sessions s
+       join public.organizations o on o.id = s.organization_id
+       left join public.platform_admins p on p.user_id = s.actor_user_id and p.revoked_at is null
+       left join auth.sessions a on a.id = s.auth_session_id and a.user_id = s.actor_user_id
+      where s.actor_user_id = $1
+        and s.auth_session_id = $2
+        and s.ended_at is null
+      limit 1`,
+    [userId, sessionId],
+  );
+  if (!row) return null;
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    actor_user_id: row.actor_user_id,
+    auth_session_id: row.auth_session_id,
+    previous_organization_id: row.previous_organization_id,
+    expires_at: row.expires_at instanceof Date ? row.expires_at.toISOString() : String(row.expires_at),
+    name: row.name,
+    locale: row.locale ?? null,
+    access_mode: row.access_mode,
+    status: row.status,
+  };
+}
+
 const suporteDaSessao = cache(
   async (
     userId: string,
+    sessionId: string,
     sessao: SessaoDosCookies | null,
-    supabase: Awaited<ReturnType<typeof createClient>>,
   ): Promise<SupportContext | null> => {
-    // Sem cookie de sessão reconhecível não há chave — e sem chave não se
-    // cacheia nada. Caminho direto, como antes do #3696.
-    if (!sessao) return readSupportContext(supabase);
+    if (!sessao) return lerSuporte(userId, sessionId);
     return comCacheCurto({
       chave: `suporte:${userId}:${sessao.chave}`,
       etiquetas: [etiquetaDeUsuario(userId), etiquetaDeSessao(sessao.chave)],
-      // Só a AUSÊNCIA, pela mesma regra do poder de plataforma: um acompanhamento
-      // ativo pode vencer pelo relógio ou cair por SQL, sem invalidação possível.
       guardar: (contexto) => contexto === null,
-      carregar: () => readSupportContext(supabase),
+      carregar: () => lerSuporte(userId, sessionId),
     });
   },
 );
 
-/**
- * As agências habilitadas que esta pessoa administra (doc 321). A RLS de
- * `agencia_configuracoes` só devolve linha a admin direto de agência habilitada
- * COM o módulo `agencias` ligado (`fn_agencia_pode_gerir`): desligado, a mesma
- * consulta volta vazia, e quem decide é o banco, não esta função. Falha = lista
- * vazia, e o resto da sessão segue: o módulo opcional não derruba todas as telas
- * de quem não é agência.
- *
- * ─── #5794: o custo que sobrava era a REQUISIÇÃO, não a resposta ─────────────
- *
- * Toda requisição autenticada (documento, prefetch do RSC e cada `/api/v1`)
- * pagava esta leitura. O #3696 pôs o resto da cadeia em `comCacheCurto` e esta
- * ficou de fora; o relato mediu 37 idas a `agencia_configuracoes` em 3 minutos
- * com a aba parada, num Supabase Free que respondeu 57014/504 sob carga.
- *
- * ─── #5802: a resposta INTEIRA (gate incluso) é o que se guarda ─────────────
- *
- * O gate de módulo nasceu FORA do cache, na primeira linha da função. Com o
- * módulo desligado — o padrão de toda instalação — ele relia `platform_config`
- * a cada requisição e a contagem de idas ao PostgREST DOBRAVA (3 → 6 em três
- * requisições da mesma sessão), justamente a régua do #5794. Agora o gate é a
- * PRIMEIRA coisa do `carregar`: a resposta do cache por sessão é "as agências
- * desta pessoa, ou nenhuma porque o módulo está desligado", e as duas valem os
- * mesmos 30 s.
- *
- * Consequências declaradas:
- *
- *  - sessão já aberta quando a chave é ligada vê a agência em até 30 s (a mesma
- *    janela que o "nenhuma agência" já tinha); sessão NOVA — a agência que
- *    acabou de entrar, a cena do e2e do #5802 — lê a chave na hora, porque a
- *    chave do cache é por sessão;
- *  - ERRO de leitura não é "desligado": `estadoDoModulo` devolve três estados e
- *    o erro é LANÇADO dentro do `carregar`, que por contrato não guarda o que
- *    estourou. A requisição vira lista vazia (o login não cai) e a seguinte já
- *    pergunta de novo — nada de 30 s de "desligado" por incidente de rede;
- *  - o gate lê com o cliente de SERVIÇO: `platform_config` e
- *    `modulos_instalados` são revogados de `authenticated` (com a sessão,
- *    42501 → "desligado" sempre). Mesmo padrão de `lib/agencias/modulo.ts`. A
- *    leitura da lista abaixo segue com a sessão, porque quem decide é a RLS.
- *
- * E a lista NÃO VAZIA continua não sendo guardada: é poder de agência, e a
- * revogação pode vir de fora do processo (SQL direto, outra instância). Um
- * "nenhuma" obsoleto só pode NEGAR — a mesma régua do poder de plataforma.
- *
- * A chave leva a SESSÃO junto do usuário, como `suporteDaSessao`: a RLS resolve
- * `auth.session_id` e o cookie identifica o token — sem isso o cache misturaria
- * duas sessões da mesma pessoa.
- */
 const agenciasQueAdministro = cache(
   async (
     userId: string,
     sessao: SessaoDosCookies | null,
-    supabase: Awaited<ReturnType<typeof createClient>>,
   ): Promise<string[]> => {
-    // Sem cookie de sessão reconhecível não há chave — e sem chave não se
-    // cacheia nada. Caminho direto, como antes do #3696: a pergunta do módulo
-    // também é feita direto.
     if (!sessao) {
       const estado = await estadoDoModuloComMemoPositivo(createAdminClient(), "agencias");
       if (estado !== "ligado") return [];
-      return (await lerAgencias(supabase)) ?? [];
+      return (await lerAgencias(userId)) ?? [];
     }
     try {
       return await comCacheCurto({
         chave: `agencias:${userId}:${sessao.chave}`,
         etiquetas: [etiquetaDeUsuario(userId), etiquetaDeSessao(sessao.chave)],
-        // Só a AUSÊNCIA: um "nenhuma" guardado só pode negar, então não existe
-        // janela em que uma agência revogada continue valendo.
         guardar: (ids) => ids.length === 0,
         carregar: async () => {
-          // #5802: o gate DENTRO da carga. Desligado, a resposta é `[]` e vai
-          // para o cache junto — 2 idas por sessão a cada 30 s, em vez de duas
-          // a cada requisição. O memo positivo do gate cobre o caso oposto
-          // (módulo em uso com lista não vazia, que não se guarda).
           const estado = await estadoDoModuloComMemoPositivo(createAdminClient(), "agencias");
-          // ERRO não é "desligado": `carregar` que lança não guarda nada
-          // (contrato do `comCacheCurto`), e é assim que o incidente de leitura
-          // fica fora do cache. O `catch` abaixo devolve lista vazia e o login
-          // segue — o comportamento que o revisor elogiou no #5802.
           if (estado === "erro") throw new Error("leitura_do_modulo_de_agencias_falhou");
           if (estado === "desligado") return [];
-          const ids = await lerAgencias(supabase);
+          const ids = await lerAgencias(userId);
           if (ids === null) throw new Error("leitura_de_agencias_falhou");
           return ids;
         },
       });
     } catch {
-      // Falha = lista vazia, como antes: o módulo opcional não derruba as telas
-      // de quem não é agência. O `logger.warn` já saiu de `lerAgencias` (e o do
-      // gate, de `lib/instalacao/modulos.ts`).
       return [];
     }
   },
 );
 
-/** `null` = falha de leitura (já registrada no log aqui, uma vez só). */
-async function lerAgencias(
-  supabase: Awaited<ReturnType<typeof createClient>>,
-): Promise<string[] | null> {
-  const { data, error } = await supabase
-    .from("agencia_configuracoes")
-    .select("organization_id")
-    .eq("habilitada", true);
-  if (error) {
+async function lerAgencias(userId: string): Promise<string[] | null> {
+  try {
+    const rows = await query<{ organization_id: string }>(
+      `select ac.organization_id
+         from public.agencia_configuracoes ac
+         join public.user_organizations uo on uo.organization_id = ac.organization_id
+        where ac.habilitada = true
+          and uo.user_id = $1
+          and uo.revoked_at is null
+          and uo.role = 'admin'`,
+      [userId],
+    );
+    return rows.map((a) => a.organization_id);
+  } catch (err) {
     logger.warn("[auth] agências da pessoa: leitura falhou — tratando como nenhuma", {
-      code: error.code,
-      message: error.message,
+      message: err instanceof Error ? err.message : String(err),
     });
     return null;
   }
-  return (data ?? []).map((a) => a.organization_id);
 }
 
 export const loadAuthUser = cache(async (): Promise<AuthUser | null> => {
-  const {
-    supabase,
-    resposta: {
-      data: { user },
-      error,
-    },
-    sessao,
-  } = await sessaoDaRequisicao();
-  // ⚠️ O `error` era DESCARTADO — nem chegava a ser desestruturado —, e aqui
-  // `user: null` é tão ambíguo quanto o `data: null` que a query logo abaixo
-  // trata com todo o cuidado: significa "não está logado" (estado normal) E
-  // "não deu para perguntar" (rede, GoTrue fora do ar, token ilegível).
-  //
-  // A ação não muda, e isso é deliberado: sem usuário confirmado, devolver
-  // `null` — e portanto redirecionar para o login — é o desfecho seguro.
-  // Falhar FECHADO na ação continua certo. O que estava errado era falhar
-  // fechado também na INFORMAÇÃO: quem investigasse depois via só uma pessoa
-  // "deslogada", sem nada distinguindo isso de uma falha transitória.
-  //
-  // Custou caro uma vez: um vermelho de e2e em que a barra lateral "perdeu o
-  // logo" foi, por eliminação, uma casca de app que não era a casca do app —
-  // e a hipótese nº 1 é justamente um redirect nascido aqui. Com este log, a
-  // próxima ocorrência se explica sozinha em vez de custar uma investigação.
-  //
-  // ⚠️ MAS NEM TODO `error` AQUI É INCIDENTE — e é por isso que `ehSessaoAusente`
-  // existe. Ver o comentário dela: sem esse filtro, este log dispara em todo
-  // visitante deslogado e refaz, do lado do log, a mesma fusão que este bloco
-  // existe para desfazer.
-  if (error && !ehSessaoAusente(error)) {
-    // As chaves são as MESMAS do outro `logger.error` desta função (linha ~134):
-    // `code` e `message`. Dois nomes para o mesmo conceito, dentro da mesma
-    // função, obrigariam quem consulta o agregador a escrever duas buscas — num
-    // conserto cujo objeto é diagnóstico.
-    //
-    // `name` viaja junto porque é o que separa as CLASSES: `AuthRetryableFetchError`
-    // (rede, GoTrue fora do ar) de `AuthApiError` (token ilegível). Ambas podem
-    // chegar com o mesmo `status`, e a mensagem vem em inglês do upstream — sem o
-    // nome, distinguir as duas viraria regex sobre texto que muda entre versões.
-    logger.error("[auth] getUser falhou — tratando como não autenticado", {
-      name: error.name,
-      code: error.code ?? null,
-      status: error.status ?? null,
-      message: error.message,
-    });
-  }
-  if (!user) return null;
+  const { ctx, sessao } = await sessaoDaRequisicao();
+  const user = ctx?.user ?? null;
+  if (!user || !ctx) return null;
 
-  // Permissões e contexto de acompanhamento em PARALELO, como estavam no lote
-  // de antes — o que mudou (#3696) é que cada um deles agora atravessa a
-  // requisição: ver `permissoesDoUsuario` e `suporteDaSessao`.
-  //
-  // A precedência dos erros é a MESMA: falha de permissão estoura primeiro
-  // (vem do `Promise.all`) e a do acompanhamento é relançada logo abaixo.
   const [permissoes, leituraDoSuporte, agencyOrgIds] = await Promise.all([
-    permissoesDoUsuario(user.id, supabase),
-    suporteDaSessao(user.id, sessao, supabase).then(
+    permissoesDoUsuario(user.id),
+    suporteDaSessao(user.id, ctx.session.id, sessao).then(
       (contexto) => ({ ok: true as const, contexto }),
       (erro: unknown) => ({ ok: false as const, erro }),
     ),
-    agenciasQueAdministro(user.id, sessao, supabase),
+    agenciasQueAdministro(user.id, sessao),
   ]);
 
   const { paRow, memberships } = permissoes;
@@ -570,13 +403,6 @@ export const loadAuthUser = cache(async (): Promise<AuthUser | null> => {
   const fullName = (user.user_metadata?.full_name as string | undefined) ?? null;
   const avatarUrl = (user.user_metadata?.avatar_url as string | undefined) ?? null;
   const locale = (user.user_metadata?.locale as string | undefined) ?? null;
-  // A cadeia inteira num lugar só: pessoa → organização ativa → padrão. Quem
-  // consome pede `idioma` e não precisa saber que existe uma ordem.
-  //
-  // O cookie só é lido quando a resposta DEPENDE dele: quem já tem preferência
-  // própria, e quem não pertence a organização nenhuma, não têm o que resolver.
-  // Ler assim mesmo faria toda tela do produto tocar o cookie para descartar o
-  // valor em seguida.
   const idioma = normalizarIdioma(
     locale ?? support?.locale ?? (await localeDaOrgAtiva(memberships)),
   );
@@ -598,33 +424,10 @@ export const loadAuthUser = cache(async (): Promise<AuthUser | null> => {
   };
 });
 
-/**
- * O `user_metadata` CRU da sessão desta requisição — `{}` quando não há.
- *
- * ─── Por que não alargar `AuthUser`, e por que não um `getUser` novo ──────
- *
- * `AuthUser` é o recorte que TODA tela usa, e ele viaja para o cliente em
- * `app/app/layout.tsx` (`<AuthProvider user={user}>`). Espalhar o metadata
- * inteiro ali mandaria ao navegador chaves que não são da tela — o
- * `invite_token` do cadastro, por exemplo. Quem precisa de uma preferência
- * específica lê esta função e extrai a chave dela, como
- * `app/get-started/page.tsx` já faz com uma consulta própria.
- *
- * A consulta própria seria um SEGUNDO `/auth/v1/user` por carregamento — a
- * linha que a #3696 mediu 18,6 mil vezes em 17 h. Aqui não há ida nova ao
- * GoTrue: é o resultado de `sessaoDaRequisicao`, que `loadAuthUser` já pediu e
- * que o `cache()` do React reaproveita dentro da mesma requisição.
- */
 export const metadadosDaSessao = cache(async (): Promise<Record<string, unknown>> => {
-  const {
-    resposta: {
-      data: { user },
-    },
-  } = await sessaoDaRequisicao();
-  const metadata = user?.user_metadata;
-  return typeof metadata === "object" && metadata !== null
-    ? (metadata as Record<string, unknown>)
-    : {};
+  const { ctx } = await sessaoDaRequisicao();
+  const metadata = ctx?.user.user_metadata;
+  return typeof metadata === "object" && metadata !== null ? metadata : {};
 });
 
 /**
@@ -728,11 +531,8 @@ export async function requireAuth(): Promise<AuthUser> {
  * fator `totp` com `status === "verified"`.
  */
 export const isMfaEnrolled = cache(async (): Promise<boolean> => {
-  const {
-    resposta: { data, error },
-  } = await sessaoDaRequisicao();
-  if (error) throw error;
-  return !!data.user?.factors?.some((f) => f.factor_type === "totp" && f.status === "verified");
+  // MFA TOTP fica fora da v1 do módulo de autenticação próprio.
+  return false;
 });
 
 /**
@@ -800,7 +600,7 @@ export const exigenciaDeMfa = cache(
       }
     }
 
-    return avaliaPoliticaDeMfa({
+    const avaliada = avaliaPoliticaDeMfa({
       role,
       isPlatformAdmin,
       plataformaExige,
@@ -810,6 +610,9 @@ export const exigenciaDeMfa = cache(
       mudouEm,
       aceitoEm,
     });
+    // MFA TOTP fica fora da v1 do módulo de autenticação próprio: nunca bloqueia
+    // o acesso no MfaEnrollGate (evitando lockout total).
+    return { ...avaliada, bloqueia: false };
   },
 );
 
@@ -854,49 +657,15 @@ export const requiresMfa = cache(
  * vazada/phishing).
  */
 export async function sessionAal(): Promise<"aal1" | "aal2" | null> {
-  const supabase = await createClient();
-  const { data } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-  // O tipo do SDK é `"aal1" | "aal2" | (string & {})` — aberto de propósito, para
-  // aceitar níveis futuros. Estreitar aqui mantém a decisão em quem chama.
-  const nivel: string | null | undefined = data?.currentLevel;
-  return nivel === "aal1" || nivel === "aal2" ? nivel : null;
+  const { ctx } = await sessaoDaRequisicao();
+  return ctx?.session.aal ?? null;
 }
 
-/**
- * A sessão está em dívida com a MFA? Verdadeiro só quando as TRÊS valem:
- * o papel exige MFA, o usuário JÁ cadastrou um fator, e a sessão é `aal1`.
- *
- * A condição do meio não é detalhe: sem ela, o admin que ainda não cadastrou
- * ficaria trancado do lado de fora — inclusive das rotas necessárias para
- * cadastrar. Quem ainda não tem fator continua sendo tratado pelo gate de
- * cadastro do `app/app/layout.tsx`.
- */
 export async function mfaEmDivida(): Promise<boolean> {
-  // ⚠️ NÃO PERGUNTA MAIS A POLÍTICA, e a mudança é o que impede o cadastro
-  // opcional de virar um buraco: começava por `requiresMfa(...)`, então, com a
-  // exigência desligada, quem ativasse a verificação POR VONTADE PRÓPRIA teria o
-  // fator ignorado na sessão — o mesmo que não ter.
-  //
-  // Cadastrar e provar são perguntas diferentes. Quem TEM fator prova, sempre.
   if (!(await isMfaEnrolled())) return false;
-  if ((await sessionAal()) === "aal2") return false;
-  if (await agindoPeloPoderDePlataforma()) return true;
-  // `aal1` com fator: só o banco sabe se esta sessão foi reconhecida por um
-  // dispositivo confiável (`lib/auth/dispositivo-confiavel.ts`). Pergunta à
-  // MESMA função que as definer cobram, para app e banco não divergirem — e
-  // falha fechado: leitura que não aconteceu não vira "provada".
-  const supabase = await createClient();
-  const { data, error } = await supabase.rpc("fn_session_mfa_proven");
-  if (error) throw error;
-  return data !== true;
+  return (await sessionAal()) !== "aal2";
 }
 
-/**
- * A mesma dívida, SEM aceitar dispositivo confiável: quem tem fator precisa do
- * `aal2` do GoTrue, o código provado nesta sessão. É a régua das rotas da
- * PLATAFORMA cuja organização vem do path (`/admin/**`, extensões da
- * instalação), onde a organização ativa não diz nada sobre o alvo.
- */
 export async function mfaEmDividaEstrita(): Promise<boolean> {
   if (!(await isMfaEnrolled())) return false;
   return (await sessionAal()) !== "aal2";

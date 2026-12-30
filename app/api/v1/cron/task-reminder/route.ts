@@ -115,6 +115,7 @@ import { logger } from "@/lib/logger";
 import { truncar } from "@/lib/notifications/push_payload";
 import { enviarPushAoUsuario } from "@/lib/notifications/web_push";
 import { idsDeOrgsParadas, OrgNaoOperanteError } from "@/lib/organizacao/operante";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { buscaEmLotes } from "@/lib/supabase/em-lotes";
 import {
@@ -430,9 +431,8 @@ async function rodar(admin: ReturnType<typeof createAdminClient>, requestId: str
   for (const responsavel of responsaveis) {
     let metadata: unknown = undefined;
     try {
-      const { data, error } = await admin.auth.admin.getUserById(responsavel);
-      if (error) throw new Error(error.message);
-      metadata = data.user?.user_metadata;
+      const user = await adminAuth.getUserById(responsavel);
+      metadata = user?.user_metadata;
     } catch (err) {
       logger.warn("[task-reminder] preferência ilegível — usando o padrão", {
         user_id: responsavel,

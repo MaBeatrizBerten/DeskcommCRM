@@ -15,6 +15,7 @@ import { NextRequest } from "next/server";
 
 import { loadAuthUser, orgAtivaSemPortao, resolveActiveOrg } from "@/lib/auth/server";
 import { audit } from "@/lib/audit";
+import { queryOne } from "@/lib/db";
 import { createClient } from "@/lib/supabase/server";
 import type { AuthUser, Role } from "@/lib/auth/types";
 
@@ -26,6 +27,7 @@ vi.mock("@/lib/auth/server", () => ({
   // segundo fator (que tem suíte própria em require-role-mfa.test.ts).
   mfaEmDivida: vi.fn(async () => false),
 }));
+vi.mock("@/lib/db", () => ({ queryOne: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({
@@ -94,6 +96,7 @@ function session(role: Role | null, tables: Record<string, unknown> = {}) {
   vi.mocked(orgAtivaSemPortao).mockResolvedValue(
     role ? { orgId: ORG_ID, name: "Org", role, org_status: "active" } : null,
   );
+  vi.mocked(queryOne).mockResolvedValue(role ? { role } : null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   vi.mocked(createClient).mockResolvedValue(makeSupabaseStub(role, tables) as any);
 }

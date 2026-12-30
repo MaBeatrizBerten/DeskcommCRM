@@ -63,6 +63,7 @@
  * mesma issue (o SMTP próprio da organização), e o e-mail de SISTEMA — convite,
  * recuperação de senha, LGPD — segue intocado, com o remetente da plataforma.
  */
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { registerAction } from "@/lib/automation/actions";
 import type { ActionCtx, ActionResultDetail } from "@/lib/automation/types";
 import { carregarResumoParaAEquipe } from "@/lib/automation/resumo-do-evento";
@@ -173,8 +174,8 @@ async function resolverDestinatario(
     if (erroDaConsulta) return { ok: false, motivo: "membro_indeterminado" };
     if (!membro) return { ok: false, motivo: "membro_fora_da_equipe" };
     try {
-      const { data } = await ctx.admin.auth.admin.getUserById(membroId);
-      const email = emailValido(data?.user?.email);
+      const user = await adminAuth.getUserById(membroId);
+      const email = emailValido(user?.email);
       return email ? { ok: true, endereco: email } : { ok: false, motivo: "membro_sem_email" };
     } catch {
       // Mesma tolerância do caminho do dono: o acesso da pessoa nunca derruba o
@@ -202,8 +203,8 @@ async function resolverDestinatario(
     if (erroDaConsulta) return { ok: false, motivo: "membro_indeterminado" };
     if (!membro) return { ok: false, motivo: "dono_fora_da_equipe" };
     try {
-      const { data } = await ctx.admin.auth.admin.getUserById(ownerId);
-      const email = emailValido(data?.user?.email);
+      const user = await adminAuth.getUserById(ownerId);
+      const email = emailValido(user?.email);
       return email ? { ok: true, endereco: email } : { ok: false, motivo: "dono_sem_email" };
     } catch {
       // Mesma tolerância de `call-webhook.ts`: o apelido/contato do dono nunca

@@ -39,7 +39,7 @@
  *   4. Os arquivos no Storage (prefixo `<org>/` em todos os buckets) pela API
  *      — apagar `storage.objects` direto deixaria o arquivo no disco. O
  *      inventário vem em páginas (o PostgREST corta em 1000 linhas sem avisar).
- *   5. Os logins que pertenciam só a esta organização, pelo GoTrue (limpa
+ *   5. Os logins que pertenciam só a esta organização, via `adminAuth.deleteUser` (limpa
  *      sessões, fatores e identidades). Quem o banco ainda referencia fica, e
  *      isso é registrado — não é erro. Com o login sai a foto do perfil
  *      (`profile-avatars/perfil/<id>/`, #6002): ela é da PESSOA, não da
@@ -67,6 +67,7 @@
  */
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { audit } from "@/lib/audit";
 import { invalidarOrg, invalidarUsuario } from "@/lib/auth/cache-curto";
 import { estaSuspensa } from "@/lib/organizacao/operante";
@@ -84,6 +85,7 @@ import { BUCKET_DO_AVATAR_DO_PERFIL, PREFIXO_DO_AVATAR } from "@/lib/profile/ava
 import { desligarSessaoDeVozNoTransporte } from "@/lib/voice/desparear";
 import { getWacallsClient } from "@/lib/wacalls/client";
 import { decryptWebhookSecret } from "@/lib/webhooks/secrets";
+import { storageFrom } from "@/lib/storage";
 
 export type DesfechoExterno = "ok" | "falhou" | "nao_se_aplica";
 
@@ -289,7 +291,7 @@ async function limparArquivos(
     for (const [bucket, nomes] of porBucket) {
       for (let i = 0; i < nomes.length; i += LOTE_DO_STORAGE) {
         const lote = nomes.slice(i, i + LOTE_DO_STORAGE);
-        const { error: remErr } = await admin.storage.from(bucket).remove(lote);
+        const { error: remErr } = await storageFrom(bucket, admin).remove(lote);
         if (remErr) falhas += lote.length;
         else removidos += lote.length;
       }
@@ -303,11 +305,11 @@ async function limparArquivos(
 /**
  * A foto do perfil de quem perdeu o login. Best-effort como o passo 4: uma
  * falha fica no log e não desfaz a exclusão. Só depois do `deleteUser` — quem
- * o GoTrue manteve continua usando a foto.
+ * o motor de auth manteve continua usando a foto.
  */
 async function apagarFotoDoPerfil(admin: SupabaseClient, userId: string): Promise<void> {
   const pasta = `${PREFIXO_DO_AVATAR}${userId}`;
-  const bucket = admin.storage.from(BUCKET_DO_AVATAR_DO_PERFIL);
+  const bucket = storageFrom(BUCKET_DO_AVATAR_DO_PERFIL, admin);
   const { data, error } = await bucket.list(pasta);
   const nomes = (data ?? []).map((o) => `${pasta}/${o.name}`);
   const { error: remErr } = nomes.length ? await bucket.remove(nomes) : { error: null };
@@ -327,18 +329,13 @@ async function removerLogins(
   const removidos: string[] = [];
   const mantidos: Array<{ id: string; motivo: string }> = [];
   for (const id of candidatos) {
-    const { error } = await admin.auth.admin.deleteUser(id);
-    // Na retomada, o login pode já ter saído na tentativa interrompida.
-    if (error && (error as { status?: number }).status === 404) {
-      removidos.push(id);
-      await apagarFotoDoPerfil(admin, id);
-      continue;
-    }
+    const res = await adminAuth.deleteUser(id);
     // O banco ainda referencia a pessoa (ex.: autora de um registro que não é
-    // da organização excluída): o GoTrue recusa pela FK e o login fica. É o
+    // da organização excluída): o Postgres recusa pela FK e o login fica. É o
     // desfecho correto — apagar forçado levaria dado alheio junto.
-    if (error) mantidos.push({ id, motivo: error.message });
-    else {
+    if (!res.ok) {
+      mantidos.push({ id, motivo: res.error ?? "delete_failed" });
+    } else {
       removidos.push(id);
       await apagarFotoDoPerfil(admin, id);
     }

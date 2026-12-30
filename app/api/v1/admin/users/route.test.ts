@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -8,15 +9,18 @@ import { createAdminClient } from "@/lib/supabase/admin";
  * GET /api/v1/admin/users — a listagem cross-tenant do painel de plataforma.
  *
  * Os dois defeitos que estes testes guardam:
- *  - o custo em requests ao GoTrue crescia com o número de VÍNCULOS (não com o
+ *  - o custo em requests ao auth crescia com o número de VÍNCULOS (não com o
  *    tamanho da página): 300 vínculos = 300 requests concorrentes;
- *  - erro do GoTrue era engolido e virava lista vazia — indistinguível de banco
+ *  - erro do auth era engolido e virava lista vazia — indistinguível de banco
  *    vazio, e regressão em cima do 500 explícito que a rota dava antes.
  */
 
 vi.mock("@/lib/auth/requirePlatformAdmin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/auth/requirePlatformAdmin")>()),
   requirePlatformAdmin: vi.fn(),
+}));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { listUsers: vi.fn(), getUserById: vi.fn() },
 }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
@@ -62,26 +66,38 @@ interface Cfg {
 }
 
 function makeAdminStub(cfg: Cfg) {
-  const listUsers = vi.fn(async ({ page }: { page: number; perPage: number }) => {
-    if (cfg.listError) {
-      return { data: { users: [] }, error: cfg.listError };
-    }
-    return {
-      data: {
-        users: cfg.authPages?.[page - 1] ?? [],
-        aud: "authenticated",
-        nextPage: null,
-        lastPage: 0,
-        total: 0,
-      },
-      error: null,
-    };
+  const listUsers = vi.mocked(adminAuth.listUsers);
+  listUsers.mockReset().mockImplementation(async ({ page = 1, perPage = 200 } = {}) => {
+    if (cfg.listError) throw new Error(cfg.listError.message);
+    const rawUsers = (cfg.authPages?.[page - 1] ?? []).map((u) => ({
+      id: u.id,
+      email: u.email,
+      email_confirmed_at: null,
+      user_metadata: u.user_metadata,
+      app_metadata: {},
+      last_sign_in_at: u.last_sign_in_at,
+      banned_until: null,
+      created_at: u.created_at,
+      updated_at: u.created_at,
+    }));
+    return { users: rawUsers, total: rawUsers.length, page, perPage };
   });
-  const getUserById = vi.fn(async (uid: string) => {
+  const getUserById = vi.mocked(adminAuth.getUserById);
+  getUserById.mockReset().mockImplementation(async (uid: string) => {
     const found = cfg.authPages?.flat().find((u) => u.id === uid);
     return found
-      ? { data: { user: found }, error: null }
-      : { data: { user: null }, error: { message: "not found", status: 404 } };
+      ? {
+          id: found.id,
+          email: found.email,
+          email_confirmed_at: null,
+          user_metadata: found.user_metadata,
+          app_metadata: {},
+          last_sign_in_at: found.last_sign_in_at,
+          banned_until: null,
+          created_at: found.created_at,
+          updated_at: found.created_at,
+        }
+      : null;
   });
 
   let inicio = 0;
@@ -112,7 +128,6 @@ function makeAdminStub(cfg: Cfg) {
         }
         return builder;
       },
-      auth: { admin: { listUsers, getUserById } },
     },
     listUsers,
     getUserById,

@@ -11,10 +11,10 @@ import { NextRequest } from "next/server";
  */
 
 vi.mock("@/lib/auth/server", () => ({ loadAuthUser: vi.fn() }));
-vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
+vi.mock("@/lib/storage", () => ({ storageFrom: vi.fn() }));
 
 import { loadAuthUser } from "@/lib/auth/server";
-import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 import type { AuthUser } from "@/lib/auth/types";
 import { GET } from "./route";
 
@@ -34,14 +34,10 @@ let caminhosPedidos: string[];
 beforeEach(() => {
   caminhosPedidos = [];
   vi.mocked(loadAuthUser).mockResolvedValue({ id: USER_ID, idioma: "pt-BR" } as unknown as AuthUser);
-  vi.mocked(createAdminClient).mockReturnValue({
-    storage: {
-      from: () => ({
-        download: async (caminho: string) => {
-          caminhosPedidos.push(caminho);
-          return { data: new Blob([PNG], { type: "image/png" }), error: null };
-        },
-      }),
+  vi.mocked(storageFrom).mockReturnValue({
+    download: async (caminho: string) => {
+      caminhosPedidos.push(caminho);
+      return { data: new Blob([PNG], { type: "image/png" }), error: null };
     },
   } as never);
 });
@@ -59,8 +55,8 @@ describe("GET /api/v1/profile/avatar/{id}", () => {
   });
 
   it("tipo que a tela não mostra sai como anexo", async () => {
-    vi.mocked(createAdminClient).mockReturnValue({
-      storage: { from: () => ({ download: async () => ({ data: new Blob([PNG], { type: "image/tiff" }), error: null }) }) },
+    vi.mocked(storageFrom).mockReturnValue({
+      download: async () => ({ data: new Blob([PNG], { type: "image/tiff" }), error: null }),
     } as never);
 
     const resposta = await GET(pedido(`${USER_ID}.${ARQUIVO_ID}`), ctx(`${USER_ID}.${ARQUIVO_ID}`));
@@ -85,12 +81,8 @@ describe("GET /api/v1/profile/avatar/{id}", () => {
   });
 
   it("objeto ausente é 404 (o fallback das iniciais assume)", async () => {
-    vi.mocked(createAdminClient).mockReturnValue({
-      storage: {
-        from: () => ({
-          download: async () => ({ data: null, error: { message: "Object not found" } }),
-        }),
-      },
+    vi.mocked(storageFrom).mockReturnValue({
+      download: async () => ({ data: null, error: { message: "Object not found" } }),
     } as never);
 
     const resposta = await GET(pedido(`${USER_ID}.${ARQUIVO_ID}`), ctx(`${USER_ID}.${ARQUIVO_ID}`));

@@ -20,6 +20,7 @@ import { revalidatePath } from "next/cache";
 
 import { audit } from "@/lib/audit";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
+import { getSessionFromServerCookies, updateUserMetadata } from "@/lib/auth/engine/service";
 import { loadAuthUser } from "@/lib/auth/server";
 import { supportWriteError } from "@/lib/impersonate/support";
 import {
@@ -30,7 +31,6 @@ import {
   type ModuloDaLateral,
 } from "@/lib/inbox/modulos-da-lateral";
 import { logger } from "@/lib/logger";
-import { createClient } from "@/lib/supabase/server";
 
 /**
  * Códigos, e não frases: a tela traduz (pt-BR/es/en) — a mesma régua das outras
@@ -59,16 +59,16 @@ export async function salvarModulosDaLateral(
   // cliente que mande só os visíveis não apaga a ordem dos escondidos.
   const modulos = normalizarModulos(parsed.data);
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.updateUser({
+  const res = await updateUserMetadata({
+    userId: authUser.id,
     data: { [CHAVE_DOS_MODULOS]: modulos },
   });
   // #3696: o `getUser` vai para o cache curto; outra sessão da pessoa leria o metadata velho.
   invalidarUsuario(authUser.id);
-  if (error) {
-    logger.error("[inbox-modulos] updateUser falhou", {
+  if (!res.ok) {
+    logger.error("[inbox-modulos] updateUserMetadata falhou", {
       user_id: authUser.id,
-      error: error.message,
+      error: res.error ?? "update_failed",
     });
     return { ok: false, erro: "falha" };
   }
@@ -110,16 +110,17 @@ export async function carregarModulosDaLateral(): Promise<{
   const authUser = await loadAuthUser();
   if (!authUser) return { ok: false, modulos: lerModulosDaLateral(undefined) };
 
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.getUser();
-  if (error) {
+  try {
+    const ctx = await getSessionFromServerCookies();
+    if (!ctx) return { ok: false, modulos: lerModulosDaLateral(undefined) };
+    return { ok: true, modulos: lerModulosDaLateral(ctx.user.user_metadata ?? undefined) };
+  } catch (err) {
     // Falha de leitura NÃO vira lista vazia nem lista torta: o padrão. A tela
     // continua sendo a de hoje, e o próximo clique em Salvar regrava.
-    logger.warn("[inbox-modulos] getUser falhou ao ler a preferência — usando o padrão", {
+    logger.warn("[inbox-modulos] leitura da sessão falhou ao ler a preferência — usando o padrão", {
       user_id: authUser.id,
-      error: error.message,
+      error: err instanceof Error ? err.message : String(err),
     });
     return { ok: false, modulos: lerModulosDaLateral(undefined) };
   }
-  return { ok: true, modulos: lerModulosDaLateral(data.user?.user_metadata ?? undefined) };
 }

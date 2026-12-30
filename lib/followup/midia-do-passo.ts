@@ -44,6 +44,7 @@ import {
   TAMANHO_MAXIMO_DO_AUDIO,
   TAMANHO_MAXIMO_DO_VIDEO,
 } from "@/lib/templates/midias";
+import { storageFrom } from "@/lib/storage";
 
 /** O bucket da mídia do passo: o MESMO da Resposta rápida (#5764) e do atendimento. */
 export const BUCKET_DA_MIDIA_DO_PASSO = BUCKET_DAS_MIDIAS;
@@ -225,8 +226,7 @@ export async function resolverMidiaDoPasso(
  */
 export const assinadorDoStorageDoPasso: AssinadorDaMidiaDoPasso = async (caminho) => {
   const { createAdminClient } = await import("@/lib/supabase/admin");
-  const { data, error } = await createAdminClient()
-    .storage.from(BUCKET_DA_MIDIA_DO_PASSO)
+  const { data, error } = await storageFrom(BUCKET_DA_MIDIA_DO_PASSO)
     .createSignedUrl(caminho, VALIDADE_DA_URL_DA_MIDIA_DO_PASSO_S);
   if (error) return null;
   return data?.signedUrl?.trim() || null;

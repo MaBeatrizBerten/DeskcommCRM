@@ -103,11 +103,8 @@ export async function supportCallbackWriteAllowed(
   return !error && data === true;
 }
 export async function authenticatedSessionId(): Promise<string> {
-  const db = await createClient();
-  const {
-    data: { user },
-  } = await db.auth.getUser();
-  if (!user) throw new Error("Sessão ausente.");
-  const { data } = await db.auth.getClaims();
-  return z.string().uuid().parse(data?.claims.session_id);
+  const { getSessionFromServerCookies } = await import("@/lib/auth/engine/service");
+  const ctx = await getSessionFromServerCookies();
+  if (!ctx?.user) throw new Error("Sessão ausente.");
+  return z.string().uuid().parse(ctx.session.id);
 }

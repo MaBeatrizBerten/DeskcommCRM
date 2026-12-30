@@ -34,6 +34,7 @@ import { traduzir } from "@/lib/i18n/dicionario";
 import { IDIOMA_PADRAO } from "@/lib/i18n/idiomas";
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -118,8 +119,7 @@ export async function POST(
   }
 
   const caminho = `${orgId}/${id}/${randomUUID()}.${extensaoDe(tipo)}`;
-  const { error: erroUp } = await createAdminClient()
-    .storage.from(BUCKET_DAS_FOTOS)
+  const { error: erroUp } = await storageFrom(BUCKET_DAS_FOTOS)
     .upload(caminho, bytes, { contentType: tipo, upsert: false });
   if (erroUp) {
     logger.error("[produtos/fotos] upload falhou", { detalhe: erroUp.message, requestId });

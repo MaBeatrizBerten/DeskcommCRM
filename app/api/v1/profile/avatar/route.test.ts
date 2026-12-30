@@ -25,6 +25,8 @@ import type { AuthUser } from "@/lib/auth/types";
  */
 
 vi.mock("@/lib/auth/server", () => ({ loadAuthUser: vi.fn() }));
+vi.mock("@/lib/auth/engine/service", () => ({ updateUserMetadata: vi.fn() }));
+vi.mock("@/lib/storage", () => ({ storageFrom: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/ai/dispatcher/rate-limit", () => ({
@@ -37,6 +39,8 @@ vi.mock("@/lib/impersonate/support", () => ({
 vi.mock("@/lib/auth/cache-curto", () => ({ invalidarUsuario: vi.fn() }));
 
 import { loadAuthUser } from "@/lib/auth/server";
+import { updateUserMetadata } from "@/lib/auth/engine/service";
+import { storageFrom } from "@/lib/storage";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { checkRateLimit } from "@/lib/ai/dispatcher/rate-limit";
@@ -123,8 +127,11 @@ beforeEach(() => {
   vi.mocked(checkRateLimit).mockResolvedValue({ allowed: true } as never);
   vi.mocked(loadAuthUser).mockResolvedValue(usuario());
   espiao = criarEspiao();
-  vi.mocked(createAdminClient).mockReturnValue(espiao.admin as never);
-  vi.mocked(createClient).mockResolvedValue(espiao.sessao as never);
+  vi.mocked(storageFrom).mockImplementation((bucket: string) => espiao.admin.storage.from(bucket) as never);
+  vi.mocked(updateUserMetadata).mockImplementation(async ({ data }) => {
+    const r = await espiao.sessao.auth.updateUser({ data });
+    return r.error ? { ok: false, error: (r.error as { message?: string }).message ?? "update_failed" } : { ok: true };
+  });
 });
 
 describe("POST /api/v1/profile/avatar", () => {

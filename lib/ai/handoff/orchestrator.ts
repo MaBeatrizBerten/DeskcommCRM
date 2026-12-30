@@ -30,6 +30,8 @@ import { assertServiceBoundarySupabase } from "@/lib/atendimento/origem";
  * Service-role bypassa RLS — filtro `organization_id` programático em toda query.
  */
 
+import { env } from "@/lib/env";
+import { isSupabaseRealtimeConfigured } from "@/lib/realtime/config";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logger } from "@/lib/logger";
 import { moverLeadParaEtapaDeHandoff } from "@/lib/leads/handoff-stage-move";
@@ -423,23 +425,31 @@ export async function triggerHandoff(
       });
     }
 
-    // Step 4 — Realtime broadcast so the agent UI lights up immediately.
-    try {
-      const channel = admin.channel(`org:${input.organizationId}:queue`);
-      await channel.send({
-        type: "broadcast",
-        event: "handoff_pending",
-        payload: {
+    // Step 4 — Realtime broadcast so the agent UI lights up immediately (optional Supabase transition adapter).
+    if (
+      isSupabaseRealtimeConfigured({
+        NEXT_PUBLIC_SUPABASE_URL: env.NEXT_PUBLIC_SUPABASE_URL,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      }) &&
+      typeof admin.channel === "function"
+    ) {
+      try {
+        const channel = admin.channel(`org:${input.organizationId}:queue`);
+        await channel.send({
+          type: "broadcast",
+          event: "handoff_pending",
+          payload: {
+            conversation_id: input.conversationId,
+            reason: input.reason,
+          },
+        });
+        await admin.removeChannel(channel);
+      } catch (err) {
+        logger.warn("[handoff-orchestrator] realtime broadcast failed", {
           conversation_id: input.conversationId,
-          reason: input.reason,
-        },
-      });
-      await admin.removeChannel(channel);
-    } catch (err) {
-      logger.warn("[handoff-orchestrator] realtime broadcast failed", {
-        conversation_id: input.conversationId,
-        error: err instanceof Error ? err.message : String(err),
-      });
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
 
     // Step 5 — audit log (fire-and-forget; never blocks).

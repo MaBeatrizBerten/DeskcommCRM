@@ -20,6 +20,7 @@ import { assinarMidiaParaONavegador } from "@/lib/messaging/media/midia-no-naveg
 import { isLeadAttachmentPathOwnedBy } from "@/lib/messaging/media/upload-validation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { IDIOMA_PADRAO } from "@/lib/i18n/idiomas";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -78,7 +79,7 @@ export async function GET(req: NextRequest, ctx: RouteCtx): Promise<Response> {
   }
 
   const assinada = await assinarMidiaParaONavegador(
-    createAdminClient().storage.from(BUCKET),
+    storageFrom(BUCKET),
     anexo.storage_path,
     SIGNED_URL_TTL_S,
     { mime: anexo.mime_type },

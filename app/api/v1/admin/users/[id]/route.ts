@@ -1,5 +1,6 @@
 import { type NextRequest } from "next/server";
 import { falhaDaEscritaDePlatformAdmin, requirePlatformAdmin } from "@/lib/auth/requirePlatformAdmin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { ok, fail } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
@@ -25,15 +26,12 @@ export async function GET(
 
   const admin = createAdminClient();
 
-  // Load auth user via admin auth API
-  const { data: authUserData, error: authError } =
-    await admin.auth.admin.getUserById(id);
+  // Load auth user via admin auth engine
+  const authUser = await adminAuth.getUserById(id);
 
-  if (authError || !authUserData?.user) {
+  if (!authUser) {
     return fail("not_found", "User not found", 404, { requestId });
   }
-
-  const authUser = authUserData.user;
 
   // Load memberships (user_organizations + organizations join)
   const { data: memberships, error: membershipError } = await admin
@@ -94,17 +92,13 @@ export async function GET(
 
   const userPayload = {
     id: authUser.id,
-    email: authUser.email ?? null,
+    email: authUser.email || null,
     full_name: (userMeta?.full_name as string | undefined) ?? null,
-    phone: authUser.phone ?? null,
+    phone: null,
     last_sign_in_at: authUser.last_sign_in_at ?? null,
     created_at: authUser.created_at,
     email_confirmed_at: authUser.email_confirmed_at ?? null,
-    factors: (authUser.factors ?? []).map((f) => ({
-      id: f.id,
-      type: f.factor_type,
-      status: f.status,
-    })),
+    factors: [],
   };
 
   void audit({

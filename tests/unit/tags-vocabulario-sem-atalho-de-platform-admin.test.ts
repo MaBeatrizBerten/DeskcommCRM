@@ -25,6 +25,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const ORG = "00000000-0000-4000-8000-0000000000e5";
 
 const estado = vi.hoisted(() => ({ papelNoBanco: "viewer", papelDaMembresia: "viewer" }));
+const queryOneMock = vi.hoisted(() => vi.fn());
 const rpc = vi.hoisted(() => vi.fn());
 const from = vi.hoisted(() => vi.fn());
 const redirecionar = vi.hoisted(() =>
@@ -49,6 +50,7 @@ vi.mock("@/lib/auth/server", () => ({
   orgAtivaSemPortao: async () => ({ orgId: ORG, name: "Org", role: estado.papelDaMembresia, org_status: "active" }),
   mfaEmDivida: async () => false,
 }));
+vi.mock("@/lib/db", () => ({ queryOne: queryOneMock }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ rpc, from }) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/ai/dispatcher/rate-limit", () => ({ checkRateLimit: vi.fn() }));
@@ -90,6 +92,8 @@ beforeEach(() => {
     chain.maybeSingle = () => Promise.resolve({ data: { settings: {} }, error: null });
     return chain;
   });
+  queryOneMock.mockReset();
+  queryOneMock.mockImplementation(async () => ({ role: estado.papelNoBanco }));
   rpc.mockReset();
   rpc.mockImplementation(async (fn: string) => {
     if (fn === "fn_user_role_in_org") return { data: estado.papelNoBanco, error: null };

@@ -7,12 +7,12 @@
  * contato. O e-mail NÃO é imutável — mas ele é o identificador de login, e por
  * isso a troca passa por todas as dependências:
  *
- *  - AUTENTICAÇÃO: o e-mail mora em `auth.users` (GoTrue). A troca é pela API
- *    admin com `email_confirm: true` — sem ela, o GoTrue exigiria confirmar no
+ *  - AUTENTICAÇÃO: o e-mail mora em `auth.users`. A troca é feita via `adminAuth`
+ *    com `email_confirm: true` — sem ela, seria exigida confirmação no
  *    endereço NOVO, e numa instalação sem SMTP (o estado de um primeiro deploy)
  *    esse e-mail nunca sai: a troca ficaria pendente para sempre. Quem confirma
  *    aqui é o admin da plataforma, com MFA, e o ato fica auditado.
- *  - UNICIDADE: o GoTrue recusa e-mail já usado por outro login — em QUALQUER
+ *  - UNICIDADE: o banco (`auth.users`) recusa e-mail já usado por outro login — em QUALQUER
  *    organização desta instalação —, e a recusa vira 409 com mensagem clara.
  *  - LOGIN / RECUPERAÇÃO DE SENHA / CÓDIGOS DE RECUPERAÇÃO: todos procuram a
  *    pessoa pelo e-mail em `auth.users` na hora (`useRecoveryCode`,
@@ -32,9 +32,9 @@
  *      o admin escolheu na URL. Com o nome da pessoa e a data — NUNCA um
  *      endereço (a Central é lida por toda a empresa). O tenant do path também
  *      precisa ser um desses: vínculo revogado é 404, para que a empresa avisada
- *      não seja uma em que a pessoa já não está. Gravados ANTES do GoTrue: se
- *      os avisos não gravam, nada é trocado (falha fechada na ação); se o
- *      GoTrue recusar depois, os avisos recém-criados são desfeitos.
+ *      não seja uma em que a pessoa já não está. Gravados ANTES da troca em
+ *      `auth.users`: se os avisos não gravam, nada é trocado (falha fechada na
+ *      ação); se `adminAuth` recusar depois, os avisos recém-criados são desfeitos.
  *  (b) O ENDEREÇO ANTIGO FICA SABENDO. Depois da troca, um e-mail à caixa
  *      anterior, com a marca da instalação (`marcaDaSaida`) e sem o endereço
  *      novo. Falha ABERTA: sem envio configurado (o estado de um primeiro
@@ -59,6 +59,7 @@ import {
   requirePlatformAdminEscrita,
   type PlatformAdminContext,
 } from "@/lib/auth/requirePlatformAdmin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { invalidarUsuario } from "@/lib/auth/cache-curto";
 import { marcaDaSaida } from "@/lib/branding/saida";
 import { sendEmail } from "@/lib/email/roteador";
@@ -159,11 +160,11 @@ export async function PATCH(
     );
   }
 
-  const { data: atual, error: leituraErr } = await admin.auth.admin.getUserById(userId);
-  if (leituraErr || !atual?.user) {
+  const atual = await adminAuth.getUserById(userId);
+  if (!atual) {
     return fail("not_found", "Login não encontrado.", 404, { requestId });
   }
-  const anterior = (atual.user.email ?? "").toLowerCase();
+  const anterior = (atual.email ?? "").toLowerCase();
   if (anterior === email) {
     return fail("state_conflict", "Este já é o e-mail desta pessoa.", 409, { requestId });
   }
@@ -194,7 +195,7 @@ export async function PATCH(
     idioma: idiomaDe.get(orgId) ?? normalizarIdioma(null),
   }));
 
-  // (a) A Central ANTES do GoTrue: troca invisível para a empresa não acontece.
+  // (a) A Central ANTES da troca em auth.users: troca invisível para a empresa não acontece.
   const fusoDaOrg = fusoDe.get(id) ?? null;
   const { data: itens, error: centralErr } = await admin
     .from("agent_inbox_items")
@@ -206,7 +207,7 @@ export async function PATCH(
         title: traduzir("E-mail de login trocado pelo administrador da plataforma", v.idioma),
         body: preencher(
           traduzir("O e-mail de login de {nome} foi trocado pelo administrador da plataforma em {data}.", v.idioma),
-          { nome: nomeParaOAviso(atual.user.user_metadata, v.idioma), data: dataNoFuso(tagDeIdioma(v.idioma), v.fuso) },
+          { nome: nomeParaOAviso(atual.user_metadata, v.idioma), data: dataNoFuso(tagDeIdioma(v.idioma), v.fuso) },
         ),
       })),
     )
@@ -221,13 +222,13 @@ export async function PATCH(
   }
   const avisosNaCentral = (itens as Array<{ id: string }>).map((i) => i.id);
 
-  const { error } = await admin.auth.admin.updateUserById(userId, {
+  const updated = await adminAuth.updateUserById(userId, {
     email,
-    email_confirm: true,
+    emailConfirm: true,
   });
   // #3696: o `getUser` da pessoa está no cache curto; sem isto, o e-mail velho segue até 30 s.
   invalidarUsuario(userId);
-  if (error) {
+  if (updated.error) {
     // Compensação: os avisos diziam que a troca aconteceu, e ela não aconteceu.
     const { error: desfazerErr } = await admin
       .from("agent_inbox_items")
@@ -240,12 +241,7 @@ export async function PATCH(
         erro: desfazerErr.message,
       });
     }
-    // GoTrue: `email_exists` (422) quando outro login já usa o endereço.
-    const code = (error as { code?: string }).code;
-    if (
-      code === "email_exists" ||
-      /already (been )?registered|already exists/i.test(error.message)
-    ) {
+    if (updated.error === "email_exists") {
       return fail(
         "state_conflict",
         "Este e-mail já é usado por outro login nesta instalação.",
@@ -254,11 +250,6 @@ export async function PATCH(
           requestId,
         },
       );
-    }
-    if (code === "validation_failed" || code === "email_address_invalid") {
-      return fail("validation_failed", "O provedor de autenticação recusou este e-mail.", 400, {
-        requestId,
-      });
     }
     return fail("internal_error", "Não foi possível trocar o e-mail agora.", 500, { requestId });
   }
@@ -269,7 +260,7 @@ export async function PATCH(
   if (anterior) {
     try {
       const idioma = normalizarIdioma(
-        typeof atual.user.user_metadata?.locale === "string" ? atual.user.user_metadata.locale : null,
+        typeof atual.user_metadata?.locale === "string" ? atual.user_metadata.locale : null,
       );
       const marca = await marcaDaSaida(id, { semMemo: true });
       const corpo = buildAvisoDeTrocaDeEmail({ marca, idioma, data: dataNoFuso(idioma, fusoDaOrg) });

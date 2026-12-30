@@ -38,7 +38,7 @@ import {
 import { ROLE_RANK, type ActiveOrg, type AuthUser, type Role } from "@/lib/auth/types";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { STATUS_OPERANTE, ehOperante } from "@/lib/organizacao/operante";
-import { createClient } from "@/lib/supabase/server";
+import { queryOne } from "@/lib/db";
 
 export type RoleCheck =
   | { ok: true; user: AuthUser; org: ActiveOrg }
@@ -280,20 +280,29 @@ export async function requireRole(min: Role, opts: RequireRoleOpts = {}): Promis
   }
 
   // Role efetivo do banco (não do snapshot do cookie/membership em memória).
-  const supabase = await createClient();
-  // Duas leituras independentes da mesma requisição: não somar a espera de
-  // permissões com a de MFA em cada botão/consulta. Nenhuma decisão é cacheada.
-  // Capturar a rejeição mantém a precedência: papel insuficiente continua 403,
-  // e uma falha de MFA só é propagada quando essa checagem seria necessária.
   const mfaPendente = mfaEmDivida().then(
     (required) => ({ required }),
     (error: unknown) => ({ error }),
   );
-  const { data: effectiveRole, error } = await supabase.rpc("fn_user_role_in_org", {
-    p_org: org.orgId,
-  });
-  if (error) {
-    return { ok: false, response: fail("internal_error", error.message, 500, { requestId }) };
+  let effectiveRole: string | null = null;
+  if (user.support?.organization_id === org.orgId && user.support.status === "active") {
+    effectiveRole = user.support.access_mode === "full" ? "admin" : "viewer";
+  } else {
+    try {
+      const row = await queryOne<{ role: string }>(
+        `select role
+           from public.user_organizations
+          where user_id = $1
+            and organization_id = $2
+            and revoked_at is null
+          limit 1`,
+        [user.id, org.orgId],
+      );
+      effectiveRole = row?.role ?? null;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return { ok: false, response: fail("internal_error", message, 500, { requestId }) };
+    }
   }
 
   const rank = effectiveRole ? (ROLE_RANK[effectiveRole as Role] ?? 0) : 0;

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { IdiomaProvider } from "@/lib/i18n/IdiomaProvider";
 import { normalizarIdioma } from "@/lib/i18n/idiomas";
 import { traduzir } from "@/lib/i18n/dicionario";
@@ -22,10 +22,7 @@ export default async function InternalErrorPage() {
   // resolve o idioma direto, como `admin/forbidden/page.tsx`. Quem cai aqui
   // pode até ser o próprio Supabase falhando, por isso `user` é opcional e a
   // ausência de sessão não impede a página de renderizar.
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = (await getSessionFromServerCookies())?.user ?? null;
   const idioma = normalizarIdioma(
     (user?.user_metadata?.locale as string | undefined) ?? null,
   );

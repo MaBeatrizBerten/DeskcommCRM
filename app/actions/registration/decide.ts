@@ -10,6 +10,7 @@ import type { RecusaDeEscritaDeAdmin } from "@/lib/auth/recusa-de-escrita-de-adm
 import { ensureTenantForUser } from "@/lib/auth/provision";
 import { CHAVE_FUSO_DO_CADASTRO, CHAVE_IDIOMA_DO_CADASTRO } from "@/lib/auth/perfil-da-empresa-nova";
 import { ipDoCliente } from "@/lib/http/ip-do-cliente";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 /**
@@ -84,23 +85,23 @@ export async function decideRegistrationRequest(
   let organizationId: string | null = null;
 
   if (aprovar) {
-    const { data: conta } = await admin.auth.admin.getUserById(pedido.user_id);
+    const conta = await adminAuth.getUserById(pedido.user_id);
     // Sem confirmação feita pelo provedor de auth, o endereço não foi provado —
     // e aprovar entregaria uma empresa a quem digitou o e-mail de outra pessoa.
     // Este módulo nunca confirma e-mail; só confere o que o provedor já fez.
-    if (!conta.user || !conta.user.email_confirmed_at) {
+    if (!conta || !conta.email_confirmed_at) {
       return { ok: false, error: "account_unavailable" };
     }
     try {
       const provisionado = await ensureTenantForUser(
         {
-          id: conta.user.id,
-          email: conta.user.email,
+          id: conta.id,
+          email: conta.email,
           // O nome vem do PEDIDO; do cadastro viaja só o que o provisionamento
           // lê no modo aberto (ver CHAVES_DO_CADASTRO).
           user_metadata: {
             org_name: pedido.requested_organization_name,
-            ...chavesDoCadastro(conta.user.user_metadata),
+            ...chavesDoCadastro(conta.user_metadata),
           },
         },
         { source: "signup" },

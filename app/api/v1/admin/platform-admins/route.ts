@@ -3,6 +3,7 @@ import {
   falhaDaEscritaDePlatformAdmin,
   requirePlatformAdmin,
 } from "@/lib/auth/requirePlatformAdmin";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { comIdDaRequisicao, fail, ok } from "@/lib/api/wrappers";
 import { audit } from "@/lib/audit";
@@ -90,14 +91,14 @@ export async function GET(_req: NextRequest) {
   }
   const allUserIds = Array.from(userIdSet);
 
-  // Step 3: resolve emails via the Auth Admin API.
+  // Step 3: resolve emails via `adminAuth` (motor de auth próprio).
   //
   // NÃO dá para consultar `auth.users` pelo PostgREST: `auth` não está entre os
   // schemas expostos (`supabase/config.toml` expõe `public`, `storage` e
   // `graphql_public`), então `.schema("auth")` devolve PGRST106 ("Invalid
   // schema: auth") e esta rota inteira virava 500 — a tela mostrava "Erro ao
-  // carregar platform admins" mesmo com o service role correto. A Admin API
-  // fala com o GoTrue direto e não depende do schema exposto.
+  // carregar platform admins" mesmo com o service role correto. `adminAuth`
+  // lê `auth.users` diretamente pelo pool Postgres e não depende do schema exposto.
   //
   // Um request por id, e não uma varredura do diretório: aqui N são os platform
   // admins mais quem concedeu/revogou o grant — unidades, não a base inteira.
@@ -110,24 +111,17 @@ export async function GET(_req: NextRequest) {
   const resolverUsuario = async (
     uid: string,
   ): Promise<AuthUser | { unavailable: string } | null> => {
-    const { data, error } = await admin.auth.admin.getUserById(uid);
-    if (error) {
-      // Só 404/user_not_found é "esse usuário não existe" — aí o grant é
-      // órfão (o Auth deletou o usuário, o grant não some sozinho) e a linha
-      // sai com email null. Qualquer outro erro é indisponibilidade: o
-      // GoTrue devolve AuthRetryableFetchError SEM lançar em 504/500/socket
-      // fechado, e engolir isso publicava uma tela de admins sem e-mail
-      // nenhum como se fosse o estado real da instalação.
-      const naoExiste = error.status === 404 || error.code === "user_not_found";
-      if (!naoExiste) return { unavailable: error.message } as const;
-      return null;
+    try {
+      const user = await adminAuth.getUserById(uid);
+      if (!user) return null;
+      return {
+        id: user.id,
+        email: user.email || null,
+        raw_user_meta_data: user.user_metadata ?? null,
+      } satisfies AuthUser;
+    } catch (err) {
+      return { unavailable: err instanceof Error ? err.message : String(err) } as const;
     }
-    if (!data?.user) return null;
-    return {
-      id: data.user.id,
-      email: data.user.email ?? null,
-      raw_user_meta_data: (data.user.user_metadata as Record<string, unknown> | null) ?? null,
-    } satisfies AuthUser;
   };
   // Limita o fan-out ao Auth também quando a instalação tiver muitos admins.
   const resolved: Array<AuthUser | { unavailable: string } | null> = [];

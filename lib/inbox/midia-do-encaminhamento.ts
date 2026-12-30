@@ -61,6 +61,7 @@ import { nomeOriginalDaMensagem } from "@/lib/messaging/media/nome-de-arquivo";
 import { isMediaPathOwnedBy } from "@/lib/messaging/media/upload-validation";
 import { assertUrlDeMidiaSegura } from "@/lib/messaging/media/url-de-midia-externa";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 /** O bucket em que vivem a mídia da conversa e a do catálogo. */
 export const BUCKET_DA_MIDIA = "whatsapp-media";
@@ -121,8 +122,7 @@ export type CopiarObjeto = (origem: string, destino: string) => Promise<boolean>
  */
 export function copiarObjetoNoStorage(): CopiarObjeto {
   return async (origem, destino) => {
-    const { error } = await createAdminClient()
-      .storage.from(BUCKET_DA_MIDIA)
+    const { error } = await storageFrom(BUCKET_DA_MIDIA)
       .copy(origem, destino);
     if (!error) return true;
     // Já copiado antes: o arquivo que precisamos está lá — é o desfecho de quem

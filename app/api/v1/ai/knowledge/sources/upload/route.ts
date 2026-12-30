@@ -41,6 +41,7 @@ import {
   extrairTextoDoArquivo,
   resolverExtensao,
 } from "@/lib/ai/rag/ingest/documento";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -171,8 +172,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     csv: "text/csv",
   } as const;
 
-  const { error: uploadErr } = await admin.storage
-    .from(BUCKET_DE_CONHECIMENTO)
+  const { error: uploadErr } = await storageFrom(BUCKET_DE_CONHECIMENTO, admin)
     .upload(blobPath, fileBuffer, { contentType: MIME_POR_EXTENSAO[ext], upsert: false });
 
   if (uploadErr) {
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   try {
     await extrairTextoDoArquivo(blobPath, ext);
   } catch (err) {
-    await admin.storage.from(BUCKET_DE_CONHECIMENTO).remove([blobPath]);
+    await storageFrom(BUCKET_DE_CONHECIMENTO, admin).remove([blobPath]);
     if (err instanceof ErroDeExtracao) {
       // A resposta leva só a chave; a causa só sobrevive neste log.
       if (err.detalhe) console.warn("[conhecimento-upload] extração recusada:", err.detalhe);
@@ -218,7 +218,7 @@ export async function POST(req: NextRequest): Promise<Response> {
     .single();
 
   if (ksErr || !ks) {
-    await admin.storage.from(BUCKET_DE_CONHECIMENTO).remove([blobPath]);
+    await storageFrom(BUCKET_DE_CONHECIMENTO, admin).remove([blobPath]);
     if (ksErr?.code === "23505") {
       return fail(
         "knowledge_source_name_in_use",

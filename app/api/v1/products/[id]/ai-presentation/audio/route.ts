@@ -23,6 +23,7 @@ import { logger } from "@/lib/logger";
 import { transcodificarNotaDeVoz } from "@/lib/messaging/media/voice-transcode";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -151,8 +152,7 @@ export async function POST(
 
   const path = `${organizationId}/${productId}/${randomUUID()}.ogg`;
   const admin = createAdminClient();
-  const { error: uploadError } = await admin.storage
-    .from(BUCKET_DA_APRESENTACAO)
+  const { error: uploadError } = await storageFrom(BUCKET_DA_APRESENTACAO, admin)
     .upload(path, normalized.buffer, {
       contentType: MIME_DO_AUDIO_DA_APRESENTACAO,
       upsert: false,
@@ -205,8 +205,7 @@ export async function POST(
     );
   }
   const saved = result.data as unknown as CatalogProductPresentationRow;
-  const { data: signed } = await admin.storage
-    .from(BUCKET_DA_APRESENTACAO)
+  const { data: signed } = await storageFrom(BUCKET_DA_APRESENTACAO, admin)
     .createSignedUrl(path, 3600);
   await audit({
     organizationId,

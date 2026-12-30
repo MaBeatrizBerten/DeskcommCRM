@@ -6,11 +6,15 @@
  */
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import { readAuthTokensFromCookies } from "@/lib/auth/engine/cookies";
 import { cookieSecure } from "@/lib/supabase/cookie-secure";
 import { cookies } from "next/headers";
 import { env } from "@/lib/env";
 import { fetchDoServidor } from "@/lib/supabase/fetch-do-servidor";
-import { urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
+import {
+  urlDoPostgrestNoServidor,
+  urlDoSupabaseNoServidor,
+} from "@/lib/supabase/url-do-servidor";
 
 /**
  * Tudo o que vale para TODO cookie deste cliente, menos o `sameSite` — que é
@@ -34,8 +38,23 @@ function opcoesDeCookie(sameSite: "strict" | "lax") {
   };
 }
 
+const STANDALONE_POSTGREST_BASE = "http://postgrest.internal.invalid";
+const STANDALONE_POSTGREST_KEY = "standalone-postgrest";
+
 async function clienteDeServidor(sameSite: "strict" | "lax") {
   const cookieStore = await cookies();
+  const { accessToken } = readAuthTokensFromCookies(cookieStore.getAll());
+  const postgrestUrl = urlDoPostgrestNoServidor(env.POSTGREST_URL);
+  const urlPublica = (env.NEXT_PUBLIC_SUPABASE_URL || "").trim();
+  const anonKey = (env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "").trim();
+  const baseUrl = urlPublica || (postgrestUrl ? STANDALONE_POSTGREST_BASE : "");
+  const key = anonKey || (postgrestUrl ? STANDALONE_POSTGREST_KEY : "");
+
+  if (!baseUrl || !key) {
+    throw new Error(
+      "Configuração de banco REST ausente: defina POSTGREST_URL ou NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY.",
+    );
+  }
 
   return createServerClient(
     // #1082: a BASE fica na URL pública, porque é dela que o SDK monta os links
@@ -43,13 +62,17 @@ async function clienteDeServidor(sameSite: "strict" | "lax") {
     // (login com Google) e o storage → `signedUrl` (mídia, avatar, PDF da LGPD).
     // O endereço interno entra SÓ no transporte, no `global.fetch` abaixo: a
     // requisição vai pelo caminho curto, o link sai público.
-    env.NEXT_PUBLIC_SUPABASE_URL,
-    env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    baseUrl,
+    key,
     {
       global: {
         fetch: fetchDoServidor(
           urlDoSupabaseNoServidor(env.SUPABASE_SERVER_URL, env.NEXT_PUBLIC_SUPABASE_URL),
-          env.NEXT_PUBLIC_SUPABASE_URL,
+          baseUrl,
+          {
+            postgrestUrl,
+            resolvePostgrestAuth: () => accessToken ?? null,
+          },
         ),
       },
       cookies: {

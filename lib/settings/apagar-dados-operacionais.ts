@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { storageFrom } from "@/lib/storage";
 
 /**
  * Reset dos dados de TESTE de uma organização (tela "Limpar dados de teste") — o motor da "Zona de
@@ -212,13 +213,11 @@ export async function apagarDadosOperacionaisDaOrg(
   let pdfsRemovidos = 0;
   const LOTE = 100;
   for (;;) {
-    const { data: arquivos, error: listErr } = await client.storage
-      .from("propostas")
+    const { data: arquivos, error: listErr } = await storageFrom("propostas", client)
       .list(organizationId, { limit: LOTE });
     if (listErr || !arquivos || arquivos.length === 0) break;
 
-    const { error: removeErr } = await client.storage
-      .from("propostas")
+    const { error: removeErr } = await storageFrom("propostas", client)
       .remove(arquivos.map((a) => `${organizationId}/${a.name}`));
     if (removeErr) break;
     pdfsRemovidos += arquivos.length;

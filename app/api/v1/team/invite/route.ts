@@ -26,6 +26,7 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { ApiError } from "@/lib/api/types";
 
 import { requireRole } from "@/lib/auth/require-role";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { inviteMemberSchema, validateRequest } from "@/lib/schemas";
 
@@ -74,7 +75,7 @@ export async function POST(req: NextRequest): Promise<Response> {
   const inviterName = authUser.full_name ?? authUser.email ?? "Um colega";
   // Emails com membership ATIVA na org — para pular o reconvite de quem já é membro.
   // O schema `auth` NÃO é acessível via PostgREST (erro "Invalid schema: auth"), então
-  // resolvemos email↔usuário pela GoTrue admin API (getUserById) — mesmo padrão de
+  // resolvemos email↔usuário via `adminAuth.getUserById` (`lib/auth/engine/admin.ts`) — mesmo padrão de
   // app/api/v1/team/route.ts. N pequeno (poucos membros por org no perfil BPO).
   const memberEmails = new Set<string>();
   if (admin) {
@@ -108,8 +109,8 @@ export async function POST(req: NextRequest): Promise<Response> {
     }
 
     for (const m of members ?? []) {
-      const { data: u } = await admin.auth.admin.getUserById(m.user_id as string);
-      const memberEmail = u?.user?.email?.trim().toLowerCase();
+      const u = await adminAuth.getUserById(m.user_id as string);
+      const memberEmail = u?.email?.trim().toLowerCase();
       if (memberEmail) memberEmails.add(memberEmail);
     }
   }

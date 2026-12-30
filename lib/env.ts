@@ -34,8 +34,6 @@ const required = (name: string) =>
     ? z.string().min(1, `${name} é obrigatória em produção`)
     : z.string().default("");
 
-const requiredAlways = (name: string) => z.string().min(1, `${name} é obrigatória`);
-
 /**
  * Knob de retenção em dias: NUNCA derruba o app.
  *
@@ -94,10 +92,11 @@ const schema = z.object({
   // Node
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 
-  // Supabase — obrigatórias sempre (até pra dev local)
-  NEXT_PUBLIC_SUPABASE_URL: requiredAlways("NEXT_PUBLIC_SUPABASE_URL").url(),
-  NEXT_PUBLIC_SUPABASE_ANON_KEY: requiredAlways("NEXT_PUBLIC_SUPABASE_ANON_KEY"),
-  SUPABASE_SERVICE_ROLE_KEY: requiredAlways("SUPABASE_SERVICE_ROLE_KEY"),
+  // Supabase — opcionais na transição para modo standalone (Postgres + PostgREST + Storage S3/local).
+  // `z.string()` cru (nunca `.url()` nem `required()`), pela mesma doutrina de `SUPABASE_SERVER_URL`.
+  NEXT_PUBLIC_SUPABASE_URL: z.string().optional().default(""),
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional().default(""),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(""),
   /**
    * Endereço do Supabase PARA O SERVIDOR, e só para ele (issue #1082).
    *
@@ -190,9 +189,35 @@ const schema = z.object({
    */
   AI_CRED_AES_KEY: required("AI_CRED_AES_KEY"),
 
-  // Postgres direto do Supabase (Settings → Database) — só as rotas de skills
-  // instaláveis (import/install) usam `pg` cru (mesmo pool do agent-engine).
+  // Postgres direto (Railway / Supabase) — pool compartilhado do agent-engine e auth próprio.
+  DATABASE_URL: z.string().optional().default(""),
   SUPABASE_DB_URL: required("SUPABASE_DB_URL"),
+  /**
+   * Endereço interno do PostgREST standalone (ex.: http://postgrest.railway.internal:3000).
+   * Opcional na transição: vazia, os clients de servidor usam `SUPABASE_SERVER_URL`
+   * ou `NEXT_PUBLIC_SUPABASE_URL` como fallback seguro.
+   *
+   * `z.string()` cru (nunca `.url()` nem `required()`), pela mesma doutrina de
+   * `SUPABASE_SERVER_URL`: `lib/env.ts` lança na importação do módulo. Quem
+   * normaliza e recusa valor inválido sem derrubar o app é `urlDoPostgrestNoServidor`,
+   * em `lib/supabase/url-do-servidor.ts`.
+   */
+  POSTGREST_URL: z.string().optional().default(""),
+  // Segredo HS256 do módulo de autenticação próprio (mín. 32 chars).
+  AUTH_JWT_SECRET: isProd
+    ? z
+        .string()
+        .refine(
+          (v) => v.trim().length >= 32,
+          "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção",
+        )
+    : z
+        .string()
+        .default("")
+        .refine(
+          (v) => v.trim() === "" || v.trim().length >= 32,
+          "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres quando definido",
+        ),
   /**
    * A conexão de DDL do KIT (install.sh/update.sh/backup.sh), não do app.
    * O `docker-compose.prod.yml` entrega o `.env` inteiro ao app, ao worker e
@@ -768,16 +793,81 @@ const schema = z.object({
    */
   RECADOS_ORIGEM: z.string().optional().default(""),
   RECADOS_CHAVE_PUBLICA: z.string().optional().default(""),
+
+  /**
+   * Armazenamento de objetos (Fase 4 — substituição do Supabase Storage).
+   * Todas opcionais e em `z.string()` cru (nunca `.url()` / `required()`),
+   * para não derrubar o boot quando vazias ou durante a transição.
+   * Drivers suportados em `STORAGE_DRIVER`: `s3`, `local`, `supabase` ou vazio (`auto`).
+   */
+  STORAGE_DRIVER: z.string().optional().default(""),
+  STORAGE_S3_ENDPOINT: z.string().optional().default(""),
+  STORAGE_S3_PUBLIC_ENDPOINT: z.string().optional().default(""),
+  STORAGE_S3_REGION: z.string().optional().default(""),
+  STORAGE_S3_BUCKET: z.string().optional().default(""),
+  STORAGE_S3_ACCESS_KEY_ID: z.string().optional().default(""),
+  STORAGE_S3_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  STORAGE_S3_FORCE_PATH_STYLE: z.string().optional().default(""),
+  STORAGE_LOCAL_DIR: z.string().optional().default(""),
+}).superRefine((data, ctx) => {
+  if (!isProd) return;
+  const postgrestRaw = data.POSTGREST_URL.trim();
+  if (!postgrestRaw) return;
+
+  let parsedUrl: URL | null = null;
+  try {
+    parsedUrl = new URL(postgrestRaw);
+  } catch {
+    parsedUrl = null;
+  }
+  if (
+    !parsedUrl ||
+    (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
+    !parsedUrl.hostname ||
+    parsedUrl.username ||
+    parsedUrl.password ||
+    parsedUrl.search ||
+    parsedUrl.hash
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["POSTGREST_URL"],
+      message:
+        "POSTGREST_URL inválida em produção (use http(s):// sem credenciais, query ou fragmento)",
+    });
+  }
+
+  if (!data.DATABASE_URL.trim() && !data.SUPABASE_DB_URL.trim()) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["DATABASE_URL"],
+      message: "DATABASE_URL (ou SUPABASE_DB_URL) é obrigatória em produção com POSTGREST_URL ativo",
+    });
+  }
+
+  if (data.AUTH_JWT_SECRET.trim().length < 32) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["AUTH_JWT_SECRET"],
+      message:
+        "AUTH_JWT_SECRET deve ter pelo menos 32 caracteres em produção com POSTGREST_URL ativo",
+    });
+  }
 });
 
-let parsed = schema.safeParse(process.env);
+const rawEnv: Record<string, string | undefined> = { ...process.env };
+if (rawEnv.DATABASE_URL && !rawEnv.SUPABASE_DB_URL) {
+  rawEnv.SUPABASE_DB_URL = rawEnv.DATABASE_URL;
+}
+
+let parsed = schema.safeParse(rawEnv);
 
 // Na fase de build da imagem Docker, semeia placeholders pras vars que faltam
 // (URL válida, passa .url()/.min(1)) e revalida — permite `next build` sem os
 // segredos de runtime. NUNCA acontece em runtime: lá process.env está completo
 // e este bloco não roda, então o boot real continua cobrando tudo.
 if (!parsed.success && isBuildPhase) {
-  const seeded: Record<string, string | undefined> = { ...process.env };
+  const seeded: Record<string, string | undefined> = { ...rawEnv };
   for (const key of Object.keys(parsed.error.flatten().fieldErrors)) {
     if (!seeded[key]) seeded[key] = "https://build-placeholder.invalid";
   }
@@ -794,6 +884,9 @@ if (!parsed.success) {
 }
 
 export const env = parsed.data;
+if (env.SUPABASE_DB_URL && !env.DATABASE_URL) {
+  env.DATABASE_URL = env.SUPABASE_DB_URL;
+}
 
 if (env.NODE_ENV === "production") {
   const vercelCron = process.env.CRON_SECRET?.trim();

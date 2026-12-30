@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: async () => ({ id: "u-1", user_metadata: { full_name: "Ana" } }) },
+}));
 
 import { getAction } from "@/lib/automation/actions";
 import "@/lib/automation/actions/assign-owner";
@@ -54,7 +57,6 @@ function adminFalso() {
         error: null,
       }),
     rpc: (fn: string) => builder(`rpc:${fn}`, escritas, { data: { user_id: PESSOA, posicao: 1 }, error: null }),
-    auth: { admin: { getUserById: async () => ({ data: { user: { user_metadata: { full_name: "Ana" } } }, error: null }) } },
   };
   return { admin, escritas };
 }

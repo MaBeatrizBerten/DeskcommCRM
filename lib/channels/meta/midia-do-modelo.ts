@@ -35,6 +35,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 
 import { erroDaGraph, ErroDeModelosDaGraph, type CredencialDosModelos } from "../templates-graph";
+import { storageFrom } from "@/lib/storage";
 
 const BUCKET = "whatsapp-media";
 const MARCA_DO_LINK = `/storage/v1/object/sign/${BUCKET}/`;
@@ -148,7 +149,7 @@ export async function trocarLinkPorHandle(input: {
       continue;
     }
     const { arquivo: nome, tipo } = conferirCaminho(caminho, input.organizationId);
-    const { data, error } = await createAdminClient().storage.from(BUCKET).download(caminho);
+    const { data, error } = await storageFrom(BUCKET).download(caminho);
     if (error || !data) {
       throw new Error(`${ROTULO}_leitura: a imagem do cabeçalho não está mais no storage.`);
     }

@@ -40,14 +40,14 @@ vi.mock("@/lib/auth/server", () => ({
   mfaEmDivida: async () => false,
 }));
 
+vi.mock("@/lib/auth/engine/service", () => ({
+  updateUserMetadata: async ({ data }: { userId: string; data: Record<string, unknown> }) => {
+    h.metadata.push(data ?? {});
+    return h.erro ? { ok: false, error: h.erro.message } : { ok: true };
+  },
+}));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
-    auth: {
-      updateUser: async (payload: { data?: Record<string, unknown> }) => {
-        h.metadata.push(payload.data ?? {});
-        return { data: { user: null }, error: h.erro };
-      },
-    },
     // `updateProfile` emite `user.profile_updated` por `rpc` depois de gravar.
     rpc: async () => ({ data: null, error: null }),
   }),

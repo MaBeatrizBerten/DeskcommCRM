@@ -20,6 +20,7 @@ import { ok, fail } from "@/lib/api/wrappers";
 import { montarCompras, type LeadGanhoRow } from "@/lib/leads/compras-do-contato";
 import { camposDeCompraDaInterface } from "@/lib/navigation/interface";
 import { extractBearer } from "@/lib/mcp/auth";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { createClient } from "@/lib/supabase/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -52,14 +53,11 @@ export async function GET(
     return responderCompras(authz.supabase, authz.organizationId, contactId, requestId);
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authErr,
-  } = await supabase.auth.getUser();
-  if (authErr || !user) {
+  const user = (await getSessionFromServerCookies())?.user ?? null;
+  if (!user) {
     return fail("unauthenticated", "Auth required.", 401, { requestId });
   }
+  const supabase = await createClient();
 
   // A organização vem da linha do contato (nunca do corpo) e o filtro por ela é
   // explícito, como no crm-summary.

@@ -45,6 +45,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { GET, PATCH, POST } from "@/app/api/v1/channels/templates/route";
 import { loadAuthUser, orgAtivaSemPortao, resolveActiveOrg } from "@/lib/auth/server";
+import { queryOne } from "@/lib/db";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import type { AuthUser, Role } from "@/lib/auth/types";
@@ -56,6 +57,7 @@ vi.mock("@/lib/auth/server", () => ({
   // Sessão sem dívida de MFA: o que se mede aqui é RBAC, não o segundo fator.
   mfaEmDivida: vi.fn(async () => false),
 }));
+vi.mock("@/lib/db", () => ({ queryOne: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({
@@ -159,6 +161,7 @@ function session(role: Role | null) {
   vi.mocked(orgAtivaSemPortao).mockResolvedValue(
     role ? { orgId: ORG_ID, name: "Conta 2328", role, org_status: "active" } : null,
   );
+  vi.mocked(queryOne).mockResolvedValue(role ? { role } : null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   vi.mocked(createClient).mockResolvedValue(clienteDoUsuario(role) as any);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

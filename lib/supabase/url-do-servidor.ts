@@ -46,15 +46,15 @@ const avisoDaUrlInvalida = new Set<string>();
 
 /** Nomes das variáveis, nunca os valores: a URL pode vir com credencial na
  * authority (`http://user:senha@kong:8000`) e log de instalação é log público. */
-function avisarUrlRecusada(chave: string, valor: string): void {
+function avisarUrlRecusada(chave: string, formato: string): void {
   if (avisoDaUrlInvalida.has(chave)) return;
   avisoDaUrlInvalida.add(chave);
   logger.warn(
-    "url do Supabase do servidor recusada: o valor não é um endereço http(s) absoluto — " +
-      "vale a URL pública, como antes. Escreva com esquema, começando por http:// ou https://",
+    "url do servidor recusada: o valor não é um endereço http(s) absoluto válido — " +
+      "caindo para o fallback seguro. Escreva com esquema http:// ou https://, sem credenciais.",
     {
       variavel: chave,
-      formato: E_HTTPS.test(valor) || E_HTTP.test(valor) ? "esquema-recusado" : "sem-esquema",
+      formato,
     },
   );
 }
@@ -89,11 +89,52 @@ export function urlDoSupabaseNoServidor(configurada: string | undefined, publica
   if (!crua) return publica;
 
   if (!E_HTTPS.test(crua) && !E_HTTP.test(crua)) {
-    avisarUrlRecusada("SUPABASE_SERVER_URL", crua);
+    avisarUrlRecusada("SUPABASE_SERVER_URL", "sem-esquema");
     return publica;
   }
 
   return crua.replace(/\/+$/, "");
+}
+
+/**
+ * URL interna do PostgREST standalone (`POSTGREST_URL`).
+ * Vazia ou inválida devolve `""` (fallback seguro para Supabase na transição),
+ * sem lançar no import e avisando uma única vez por processo sem expor o valor.
+ * Rejeita credenciais embutidas, query string e fragmento.
+ */
+export function urlDoPostgrestNoServidor(configurada: string | undefined): string {
+  const crua = (configurada ?? "").trim();
+  if (!crua) return "";
+
+  let parsed: URL;
+  try {
+    parsed = new URL(crua);
+  } catch {
+    avisarUrlRecusada("POSTGREST_URL", "url-invalida");
+    return "";
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    avisarUrlRecusada("POSTGREST_URL", "esquema-recusado");
+    return "";
+  }
+
+  if (!parsed.hostname) {
+    avisarUrlRecusada("POSTGREST_URL", "sem-host");
+    return "";
+  }
+
+  if (parsed.username || parsed.password) {
+    avisarUrlRecusada("POSTGREST_URL", "credencial-embutida");
+    return "";
+  }
+
+  if (parsed.search || parsed.hash) {
+    avisarUrlRecusada("POSTGREST_URL", "query-ou-fragmento");
+    return "";
+  }
+
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
 }
 
 /** Só para os testes: o aviso é único por variável, e cada caso precisa de um. */

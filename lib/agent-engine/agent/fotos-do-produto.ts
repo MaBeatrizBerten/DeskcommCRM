@@ -20,6 +20,7 @@ import { createAdminClient } from '@/lib/supabase/admin';
 
 import type { Queryable } from '../queue/queue';
 import { OK_KINDS, type BubbleOutcome } from './split-message';
+import { storageFrom } from "@/lib/storage";
 
 /** Teto de legenda de imagem do WhatsApp. Texto maior sai como texto, antes das fotos. */
 export const LIMITE_DA_LEGENDA = 1024;
@@ -91,8 +92,7 @@ interface Log {
 
 export function copiarFotoNoStorage(log: Log): CopiarFoto {
   return async (origem, destino) => {
-    const { error } = await createAdminClient()
-      .storage.from(BUCKET_DAS_FOTOS)
+    const { error } = await storageFrom(BUCKET_DAS_FOTOS)
       .copy(origem, destino, { destinationBucket: BUCKET_DA_CONVERSA });
     if (!error) return true;
     // Já copiada antes para esta conversa: o arquivo que precisamos está lá.

@@ -10,6 +10,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { audit } from "@/lib/audit";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { ensureTenantForUser } from "@/lib/auth/provision";
 import { createAdminClient } from "@/lib/supabase/admin";
 
@@ -18,6 +19,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/auth/requirePlatformAdmin", () => ({
   requirePlatformAdminEscrita: vi.fn(async () => ({ user: { id: "99999999-9999-4999-8999-999999999999" } })),
 }));
+vi.mock("@/lib/auth/engine/admin", () => ({ adminAuth: { getUserById: vi.fn() } }));
 vi.mock("@/lib/auth/provision", () => ({ ensureTenantForUser: vi.fn() }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
@@ -38,25 +40,22 @@ function banco({
     atualizacao(valores);
     return { eq: () => ({ eq: async () => ({ error: null }) }) };
   });
+  vi.mocked(adminAuth.getUserById).mockResolvedValue({
+    id: PEDIDO.user_id,
+    email: "dono@exemplo.com.br",
+    email_confirmed_at: emailConfirmado ? "2026-09-22T10:00:00Z" : null,
+    user_metadata: metadata,
+    app_metadata: {},
+    last_sign_in_at: null,
+    banned_until: null,
+    created_at: "2026-09-22T10:00:00Z",
+    updated_at: "2026-09-22T10:00:00Z",
+  });
   vi.mocked(createAdminClient).mockReturnValue({
     from: () => ({
       select: () => ({ eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: pedido, error: null }) }) }) }),
       update,
     }),
-    auth: {
-      admin: {
-        getUserById: vi.fn(async () => ({
-          data: {
-            user: {
-              id: PEDIDO.user_id,
-              email: "dono@exemplo.com.br",
-              email_confirmed_at: emailConfirmado ? "2026-09-22T10:00:00Z" : null,
-              user_metadata: metadata,
-            },
-          },
-        })),
-      },
-    },
   } as never);
   return { atualizacao };
 }

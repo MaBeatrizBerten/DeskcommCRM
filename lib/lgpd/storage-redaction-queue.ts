@@ -9,6 +9,7 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { logger } from "@/lib/logger";
 import { isMediaPathInOrganization } from "@/lib/messaging/media/upload-validation";
+import { storageFrom } from "@/lib/storage";
 
 export interface DrainStats {
   attempted: number;
@@ -74,7 +75,7 @@ export async function drainStorageRedactionQueue(
       });
     } else {
       try {
-        const { error: removeErr } = await admin.storage.from(row.bucket).remove([row.object_path]);
+        const { error: removeErr } = await storageFrom(row.bucket, admin).remove([row.object_path]);
         if (removeErr) {
           if (!/not\s+found|not_found|no such/i.test(removeErr.message ?? "")) {
             throw new Error(removeErr.message || "storage_remove_failed");

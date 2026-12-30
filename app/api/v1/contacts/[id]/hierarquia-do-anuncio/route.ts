@@ -19,6 +19,7 @@ import { resolveAuthDual, tetoDeEscritaDoToken } from "@/lib/api/auth-dual";
 import { ok, fail } from "@/lib/api/wrappers";
 import { resolverHierarquiaDoContato } from "@/lib/plataformas-de-anuncio/hierarquia-do-contato";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { createClient } from "@/lib/supabase/server";
 import { extractBearer } from "@/lib/mcp/auth";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -48,14 +49,11 @@ export async function GET(
     return responderHierarquia(authz.supabase, authz.organizationId, contactId, requestId);
   }
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-    error: authErr,
-  } = await supabase.auth.getUser();
-  if (authErr || !user) {
+  const user = (await getSessionFromServerCookies())?.user ?? null;
+  if (!user) {
     return fail("unauthenticated", "Auth required.", 401, { requestId });
   }
+  const supabase = await createClient();
 
   const { data: contato, error: erroDoContato } = await supabase
     .from("contacts")

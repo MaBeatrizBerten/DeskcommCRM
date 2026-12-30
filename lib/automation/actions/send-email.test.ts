@@ -210,6 +210,10 @@ function tabelaDaOrganizacao(
   return consulta;
 }
 
+const hEmail = vi.hoisted(() => ({ getUserById: vi.fn() }));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: hEmail.getUserById },
+}));
 function ctx(
   override: Record<string, unknown> = {},
   vinculos: Vinculo[] = EQUIPE_ATIVA,
@@ -223,13 +227,12 @@ function ctx(
   /** A organização do EVENTO: é ela que o remetente tem de seguir, e só ela. */
   orgId = "org-1",
 ): ActionCtx {
+  hEmail.getUserById.mockReset().mockImplementation(async (id: string) => ({
+    id,
+    email: emailDoAcesso(id) ?? "",
+  }));
   return {
     admin: {
-      auth: {
-        admin: {
-          getUserById: vi.fn(async (id: string) => ({ data: { user: { email: emailDoAcesso(id) } } })),
-        },
-      },
       from: (tabela: string) => {
         if (tabela === "user_organizations") return tabelaDeVinculos(vinculos, falhaDaConsulta);
         // A CONTA RESEND da organização (#3287, fatia da conta própria). Sem

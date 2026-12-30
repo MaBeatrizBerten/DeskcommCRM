@@ -30,6 +30,7 @@ import {
 } from "@/lib/auth/org-da-aba";
 import { requireRole } from "@/lib/auth/require-role";
 import { loadAuthUser, orgAtivaSemPortao } from "@/lib/auth/server";
+import { queryOne } from "@/lib/db";
 import { createClient } from "@/lib/supabase/server";
 import type { AuthUser, Role } from "@/lib/auth/types";
 
@@ -39,6 +40,7 @@ vi.mock("@/lib/auth/server", () => ({
   loadAuthUser: vi.fn(),
   orgAtivaSemPortao: vi.fn(),
 }));
+vi.mock("@/lib/db", () => ({ queryOne: vi.fn(async () => ({ role: "admin" })) }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
 vi.mock("sonner", () => ({ toast: { warning: vi.fn(), info: vi.fn(), error: vi.fn() } }));
@@ -90,6 +92,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   definirOrgDaAba({ orgId: ORG_DA_ABA, nome: "A", idioma: "pt-BR" });
   vi.mocked(loadAuthUser).mockResolvedValue(user);
+  vi.mocked(queryOne).mockResolvedValue({ role: "admin" });
   vi.mocked(createClient).mockResolvedValue({
     rpc: vi.fn(async () => ({ data: "admin", error: null })),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

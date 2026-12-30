@@ -54,6 +54,7 @@ import {
 } from "@/lib/followup/midia-do-passo";
 import { MAX_MEDIA_BYTES } from "@/lib/messaging/media/types";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -148,8 +149,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const bytes = new Uint8Array(await escolhido.arrayBuffer());
   const admin = createAdminClient();
-  const { error: erroUpload } = await admin.storage
-    .from(BUCKET_DA_MIDIA_DO_PASSO)
+  const { error: erroUpload } = await storageFrom(BUCKET_DA_MIDIA_DO_PASSO, admin)
     .upload(caminho, bytes, { contentType: tipo.mime, upsert: false });
   if (erroUpload) {
     logger.error("[followup/midia] upload falhou", { detalhe: erroUpload.message, requestId });
@@ -161,8 +161,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   // URL assinada CURTA, só para a prévia da tela. O grafo guarda o `storage_path`;
   // a URL do envio é assinada de novo na hora do disparo.
-  const { data: assinada } = await admin.storage
-    .from(BUCKET_DA_MIDIA_DO_PASSO)
+  const { data: assinada } = await storageFrom(BUCKET_DA_MIDIA_DO_PASSO, admin)
     .createSignedUrl(caminho, VALIDADE_DA_URL_DA_MIDIA_DO_PASSO_S);
 
   return ok(
@@ -198,8 +197,7 @@ export async function GET(req: NextRequest): Promise<Response> {
     return fail("not_found", t("Arquivo não encontrado."), 404, { requestId, headers });
   }
 
-  const { data, error } = await createAdminClient()
-    .storage.from(BUCKET_DA_MIDIA_DO_PASSO)
+  const { data, error } = await storageFrom(BUCKET_DA_MIDIA_DO_PASSO)
     .createSignedUrl(caminho, VALIDADE_DA_URL_DA_MIDIA_DO_PASSO_S);
   if (error || !data?.signedUrl) {
     return fail("not_found", t("Arquivo não encontrado."), 404, { requestId, headers });

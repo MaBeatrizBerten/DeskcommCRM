@@ -25,6 +25,11 @@ import { NextRequest } from "next/server";
 const g = vi.hoisted(() => ({
   linhaDoAdmin: null as Record<string, unknown> | null,
   mfaEmDivida: vi.fn(async () => false),
+  getUserById: vi.fn(),
+  updateUserById: vi.fn(),
+}));
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: g.getUserById, updateUserById: g.updateUserById },
 }));
 vi.mock("next/navigation", () => ({
   redirect: (destino: string) => {
@@ -32,21 +37,14 @@ vi.mock("next/navigation", () => ({
   },
 }));
 vi.mock("@/lib/auth/server", () => ({ mfaEmDividaEstrita: g.mfaEmDivida }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      getUser: async () => ({ data: { user: { id: "11111111-1111-4111-8111-111111111111" } } }),
-      mfa: { getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal1" } }) },
-    },
-    from: () => {
-      const c: Record<string, unknown> = {};
-      c.select = () => c;
-      c.eq = () => c;
-      c.is = () => c;
-      c.maybeSingle = async () => ({ data: g.linhaDoAdmin, error: null });
-      return c;
-    },
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: async () => ({
+    user: { id: "11111111-1111-4111-8111-111111111111", email: "admin@exemplo.com" },
+    session: { id: "s-admin", aal: "aal1" },
   }),
+}));
+vi.mock("@/lib/db", () => ({
+  queryOne: async () => g.linhaDoAdmin,
 }));
 vi.mock("@/lib/impersonate/support", () => ({ requireSupportWrite: vi.fn(async () => null) }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: vi.fn() }));
@@ -97,9 +95,25 @@ function adminFalso(opts: {
   erroNaCentral?: boolean;
   erroEmPlatformAdmins?: boolean;
 }) {
-  const updateUserById = vi.fn(async () => {
+  const updateUserById = g.updateUserById;
+  updateUserById.mockReset().mockImplementation(async () => {
     passos.push("gotrue.update");
-    return { data: {}, error: opts.erroNoUpdate ?? null };
+    return opts.erroNoUpdate
+      ? {
+          user: null,
+          error:
+            opts.erroNoUpdate.code === "email_exists" ||
+            /already/i.test(opts.erroNoUpdate.message)
+              ? "email_exists"
+              : "unknown",
+          message: opts.erroNoUpdate.message,
+        }
+      : { user: { id: ALVO }, error: null };
+  });
+  g.getUserById.mockReset().mockResolvedValue({
+    id: ALVO,
+    email: opts.emailAtual ?? "errado@exemplo.com",
+    user_metadata: opts.nome === null ? {} : { full_name: opts.nome ?? "Maria Souza" },
   });
   const insercoes: Array<Record<string, unknown>> = [];
   const remocoes: string[] = [];
@@ -195,21 +209,6 @@ function adminFalso(opts: {
       if (t === "agent_inbox_items") return central();
       throw new Error(`tabela inesperada: ${t}`);
     },
-    auth: {
-      admin: {
-        getUserById: vi.fn(async () => ({
-          data: {
-            user: {
-              id: ALVO,
-              email: opts.emailAtual ?? "errado@exemplo.com",
-              user_metadata: opts.nome === null ? {} : { full_name: opts.nome ?? "Maria Souza" },
-            },
-          },
-          error: null,
-        })),
-        updateUserById,
-      },
-    },
   };
   vi.mocked(createAdminClient).mockReturnValue(admin as never);
   return { updateUserById, insercoes, remocoes };
@@ -243,7 +242,7 @@ describe("troca de e-mail de membro", () => {
     expect(res.status).toBe(200);
     expect(updateUserById).toHaveBeenCalledWith(ALVO, {
       email: "certo@exemplo.com",
-      email_confirm: true,
+      emailConfirm: true,
     });
   });
 

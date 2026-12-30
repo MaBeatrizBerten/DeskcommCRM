@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
 import { loadAuthUser, orgAtivaSemPortao, resolveActiveOrg } from "@/lib/auth/server";
+import { queryOne } from "@/lib/db";
 import { createClient } from "@/lib/supabase/server";
 import type { AuthUser } from "@/lib/auth/types";
 
@@ -24,6 +25,7 @@ vi.mock("@/lib/auth/server", () => ({
   // segundo fator (que tem suíte própria em require-role-mfa.test.ts).
   mfaEmDivida: vi.fn(async () => false),
 }));
+vi.mock("@/lib/db", () => ({ queryOne: vi.fn() }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: vi.fn() }));
 // admin.ts valida env no load; a rota só o chama quando isServiceRoleConfigured()
 // (mockado false) — mock evita a validação de env no import.
@@ -96,6 +98,7 @@ function managerSession(rows: Array<Record<string, unknown>>, spy: QuerySpy) {
     role: "manager",
     org_status: "active",
   });
+  vi.mocked(queryOne).mockResolvedValue({ role: "manager" });
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   vi.mocked(createClient).mockResolvedValue(makeSupabaseStub(rows, spy) as any);
 }

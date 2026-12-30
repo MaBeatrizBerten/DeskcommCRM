@@ -14,6 +14,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { chunkText } from "@/lib/ai/rag/chunker";
 import { extractPdfText, PdfExtractError } from "@/lib/ai/rag/extractors/pdf";
 import { extractMarkdownText } from "@/lib/ai/rag/extractors/markdown";
+import { storageFrom } from "@/lib/storage";
 
 export { PdfExtractError };
 
@@ -96,8 +97,7 @@ export async function ingestPolicyFile(args: IngestPolicyArgs): Promise<IngestPo
   const admin = createAdminClient();
 
   // Download blob from private ai-policy bucket
-  const { data: blob, error: downloadErr } = await admin.storage
-    .from("ai-policy")
+  const { data: blob, error: downloadErr } = await storageFrom("ai-policy", admin)
     .download(blobPath);
 
   if (downloadErr || !blob) {

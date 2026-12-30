@@ -41,8 +41,8 @@ function cookieDeSessao(): { name: string; value: string } {
   const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString("base64url");
   const token = `${b64({ alg: "HS256" })}.${b64({ sub: USER_ID, exp: EXPIRACAO_DO_TOKEN_S })}.assinatura`;
   return {
-    name: "sb-deskcomm-auth",
-    value: `base64-${b64({ access_token: token, expires_at: EXPIRACAO_DO_TOKEN_S })}`,
+    name: "dsk_access_token",
+    value: token,
   };
 }
 
@@ -82,41 +82,67 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      getUser: async () => {
-        estado.getUsers += 1;
-        return {
-          data: { user: { id: USER_ID, email: "membro@example.com", user_metadata: {} } },
-          error: null,
-        };
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: async () => {
+    estado.getUsers += 1;
+    return {
+      user: { id: USER_ID, email: "membro@example.com", user_metadata: {} },
+      session: {
+        id: "sessao-teste",
+        user_id: USER_ID,
+        aal: "aal2",
+        created_at: "",
+        updated_at: "",
+        not_after: null,
+        revoked_at: null,
       },
-      mfa: {
-        getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: "aal2" } }),
+      claims: {
+        sub: USER_ID,
+        session_id: "sessao-teste",
+        aal: "aal2",
+        role: "authenticated",
+        typ: "access",
+        iat: 0,
+        exp: EXPIRACAO_DO_TOKEN_S,
       },
-    },
-    from: (tabela: string) => {
-      if (tabela === "user_organizations") {
-        estado.leiturasDeVinculo += 1;
-        return cadeia(() => ({ data: estado.membros, error: estado.erroDeVinculo }));
-      }
-      if (tabela === "platform_admins") {
-        return cadeia(() => ({ data: estado.platformAdmin, error: null }));
-      }
-      return cadeia(() => ({ data: null, error: null }));
-    },
-    rpc: async (fn: string) => {
-      if (fn === "fn_user_role_in_org") return { data: estado.papel, error: null };
-      // Contexto de acompanhamento e prova de MFA: nada em curso, salvo o caso
-      // que semeia `estado.suporte`.
-      if (fn === "fn_support_context") {
-        estado.leiturasDeSuporte += 1;
-        return { data: estado.suporte, error: null };
-      }
-      return { data: true, error: null };
-    },
-  }),
+    };
+  },
+}));
+
+vi.mock("@/lib/db", () => ({
+  queryOne: async (sql: string) => {
+    if (sql.includes("from public.platform_admins")) return estado.platformAdmin;
+    if (sql.includes("from public.platform_support_sessions")) {
+      estado.leiturasDeSuporte += 1;
+      return estado.suporte;
+    }
+    if (sql.includes("from public.user_organizations")) {
+      return estado.papel ? { role: estado.papel } : null;
+    }
+    return null;
+  },
+  query: async (sql: string) => {
+    if (sql.includes("from public.user_organizations")) {
+      estado.leiturasDeVinculo += 1;
+      if (estado.erroDeVinculo) throw estado.erroDeVinculo;
+      return estado.membros.map((m) => ({
+        organization_id: m.organization_id,
+        role: m.role,
+        interface_settings: null,
+        senha_provisoria: false,
+        accepted_at: null,
+        display_name: "Acme",
+        locale: null,
+        timezone: null,
+        currency: null,
+        country: null,
+        status: "active",
+        suspended_kind: null,
+        empresa_interface_settings: null,
+      }));
+    }
+    return [];
+  },
 }));
 
 vi.mock("@/lib/audit", () => ({ audit: vi.fn(async () => undefined) }));
@@ -314,7 +340,6 @@ describe("CERCA — quem escreve vínculo, papel ou estado de org invalida", () 
     // Entradas: o vínculo gravado FORA do app (seed, worker, SQL) não invalida
     // ninguém, e entrar de novo tem de mostrar o estado atual na hora.
     "app/actions/auth/signInWithPassword.ts",
-    "app/auth/callback/route.ts",
     "app/auth/confirm/route.ts",
   ];
 
@@ -351,7 +376,7 @@ describe("CERCA — quem escreve vínculo, papel ou estado de org invalida", () 
         );
         if (!escreveVinculo) continue;
         if (!fonte.includes("@/lib/auth/cache-curto")) {
-          problematicos.push(path.relative(RAIZ, caminho));
+          problematicos.push(path.relative(RAIZ, caminho).replace(/\\/g, "/"));
         }
       }
     };
@@ -369,9 +394,13 @@ describe("CERCA — quem escreve vínculo, papel ou estado de org invalida", () 
     // O `getUser` vai para o cache curto chaveado pelo cookie: a sessão que grava
     // ganha cookie novo, as OUTRAS sessões da pessoa não — sem a invalidação, o
     // idioma e o nome trocados ficam até 30 s velhos nelas.
-    const ESCREVE_METADATA = /\.updateUser(ById)?\(/;
-    // Senha não está no snapshot (nem no `user_metadata`).
-    const FORA = new Set(["app/actions/auth/updatePassword.ts"]);
+    const ESCREVE_METADATA = /(\.updateUser(ById)?|updateUserMetadata)\(/;
+    // Senha não está no snapshot (nem no `user_metadata`); o serviço em si só
+    // grava no banco — quem invalida são os chamadores.
+    const FORA = new Set([
+      "app/actions/auth/updatePassword.ts",
+      "lib/auth/engine/service.ts",
+    ]);
     const vistos: string[] = [];
     const problematicos: string[] = [];
     const percorrer = (dir: string) => {
@@ -384,7 +413,7 @@ describe("CERCA — quem escreve vínculo, papel ou estado de org invalida", () 
         if (!/\.tsx?$/.test(entrada) || entrada.includes(".test.")) continue;
         const fonte = readFileSync(caminho, "utf8");
         if (!ESCREVE_METADATA.test(fonte)) continue;
-        const relativo = path.relative(RAIZ, caminho);
+        const relativo = path.relative(RAIZ, caminho).replace(/\\/g, "/");
         vistos.push(relativo);
         if (FORA.has(relativo)) continue;
         if (!fonte.includes("@/lib/auth/cache-curto") || !/invalidarUsuario\(/.test(fonte)) {
@@ -420,9 +449,9 @@ describe("CERCA — quem escreve vínculo, papel ou estado de org invalida", () 
         if (!entrada.endsWith(".ts") || entrada.includes(".test.")) continue;
         const fonte = readFileSync(caminho, "utf8");
         if (!MUDA_ESTADO_DA_ORG.test(fonte)) continue;
-        vistos.push(path.relative(RAIZ, caminho));
+        vistos.push(path.relative(RAIZ, caminho).replace(/\\/g, "/"));
         if (!fonte.includes("@/lib/auth/cache-curto") || !/invalidarOrg\(/.test(fonte)) {
-          problematicos.push(path.relative(RAIZ, caminho));
+          problematicos.push(path.relative(RAIZ, caminho).replace(/\\/g, "/"));
         }
       }
     };

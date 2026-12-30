@@ -40,6 +40,7 @@ import {
   type TipoDeMidiaDaAbordagem,
 } from "@/lib/prospecting/midia-da-abordagem";
 import { TETO_DE_LEGENDA } from "@/lib/prospecting/midia-da-abordagem";
+import { storageFrom } from "@/lib/storage";
 
 /** A pasta da campanha dentro do bucket: uma campanha não pertence a conversa. */
 export const PASTA_DA_MIDIA_DA_CAMPANHA = "campaigns";
@@ -153,8 +154,7 @@ export async function prepararMidiaDaCampanha(
   if (!midia) return null;
   const conferida = conferirMidiaDaCampanha(organizationId, midia);
   if (!conferida.ok) return { ok: false, motivo: conferida.motivo };
-  const { data, error } = await admin.storage
-    .from(BUCKET_DA_MIDIA_DA_CAMPANHA)
+  const { data, error } = await storageFrom(BUCKET_DA_MIDIA_DA_CAMPANHA, admin)
     .createSignedUrl(midia.storage_path, VALIDADE_DA_URL_DA_MIDIA_S);
   const url = data?.signedUrl?.trim();
   if (error || !url)

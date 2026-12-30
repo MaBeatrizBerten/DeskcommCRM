@@ -41,6 +41,7 @@ import type { Queryable } from "@/lib/agent-engine/queue/queue";
 
 import { BUCKET_DAS_MIDIAS, TAMANHO_MAXIMO_DA_MIDIA } from "@/lib/templates/midias";
 import { MAX_MEDIA_BYTES, MAX_VIDEO_BYTES } from "@/lib/messaging/media/types";
+import { storageFrom } from "@/lib/storage";
 
 /** O bucket onde o arquivo já existe: o das mídias do atendimento. */
 export const BUCKET_DA_MIDIA_DA_CAMPANHA = BUCKET_DAS_MIDIAS;
@@ -206,8 +207,7 @@ export async function prepararMidiaDaAbordagem(
   if (!midia) return null;
   const classificada = classificarMidiaDaAbordagem(midia);
   if (!classificada.ok) return { ok: false, motivo: classificada.motivo };
-  const { data, error } = await admin.storage
-    .from(BUCKET_DA_MIDIA_DA_CAMPANHA)
+  const { data, error } = await storageFrom(BUCKET_DA_MIDIA_DA_CAMPANHA, admin)
     .createSignedUrl(midia.storage_path, VALIDADE_DA_URL_DA_MIDIA_S);
   const url = data?.signedUrl?.trim();
   if (error || !url)

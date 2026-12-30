@@ -1,7 +1,7 @@
 import { LogotipoDoProduto } from "@/components/branding/MarcaDoProduto";
 import { marcaEhADoProduto } from "@/lib/branding";
 import { marcaDaSaida } from "@/lib/branding/saida";
-import { createClient } from "@/lib/supabase/server";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { IdiomaProvider } from "@/lib/i18n/IdiomaProvider";
 import { idiomaDoVisitante } from "@/lib/i18n/idiomaAnonimo";
 
@@ -51,10 +51,7 @@ export default async function PublicLayout({ children }: { children: React.React
   // pela MESMA função das páginas (`idiomaDoVisitante`). Com o perfil só, quem chegava
   // sem sessão via o servidor no idioma do navegador e os formulários do cliente
   // (cadastro, login, senha) no padrão pt-BR do provider.
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = (await getSessionFromServerCookies())?.user ?? null;
   const locale = await idiomaDoVisitante((user?.user_metadata?.locale as string | undefined) ?? null);
 
   return (

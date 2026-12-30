@@ -66,6 +66,9 @@ it("todo handler mutante do app declara guarda de suporte ou é infraestrutura i
   // a mesma natureza de `webhooks/`. A API de reservas, que aceita sessão, tem a guarda.
   if(path==="app/api/v1/hotelaria/entrada/[token]/route.ts")continue;
   if(path.includes("/impersonate"))continue; // início/fim autenticam a posse e têm contrato próprio
+  // Infraestrutura de renovação de sessão (cookie refresh → novo par de tokens).
+  // Não muta dados de tenant; precisa operar independentemente do modo de suporte.
+  if(path==="app/api/v1/auth/refresh/route.ts")continue;
   const source=ts.createSourceFile(path,readFileSync(path,"utf8"),ts.ScriptTarget.Latest,true);
   // DUAS FORMAS de exportar um handler, e o gate precisa das duas. A varredura
   // só enxergava `export async function POST`; `export const PATCH = async () => {}`

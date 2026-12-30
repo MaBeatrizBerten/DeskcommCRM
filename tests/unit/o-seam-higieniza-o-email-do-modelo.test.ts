@@ -1,4 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: async () => ({ id: "u-1", email: BOM }) },
+}));
 
 /**
  * O SEAM HIGIENIZA O E-MAIL — não basta a função saber.
@@ -57,11 +60,6 @@ const supabaseDaEquipe = {
       }),
     }),
   }),
-  auth: {
-    admin: {
-      getUserById: async () => ({ data: { user: { email: BOM } }, error: null }),
-    },
-  },
 } as never;
 
 const TIPO = {

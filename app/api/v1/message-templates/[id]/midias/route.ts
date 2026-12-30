@@ -63,6 +63,7 @@ import {
   prefixoDoTemplate,
   tetoDaMidia,
 } from "@/lib/templates/midias";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -224,8 +225,7 @@ export async function POST(req: NextRequest, { params }: RouteParams): Promise<R
 
   const caminho = `${prefixoDoTemplate(orgId, id)}${randomUUID()}.${extensaoDaMidia(tipo)}`;
   const admin = createAdminClient();
-  const { error: erroUp } = await admin.storage
-    .from(BUCKET_DAS_MIDIAS)
+  const { error: erroUp } = await storageFrom(BUCKET_DAS_MIDIAS, admin)
     .upload(caminho, bytes, { contentType: tipo, upsert: false })
     .catch(() => ({ error: { message: "upload_failed" } }));
   if (erroUp) {

@@ -14,7 +14,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const passos: string[] = [];
+const deleteUserMock = vi.hoisted(() => vi.fn());
 
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { deleteUser: deleteUserMock },
+}));
 vi.mock("@/lib/audit", () => ({
   audit: vi.fn(async () => {
     passos.push("audit");
@@ -95,7 +99,7 @@ function adminFalso(c: Cenario) {
     b.then = (r: (v: unknown) => unknown) => Promise.resolve({ data, error: null }).then(r);
     return b;
   };
-  return {
+  const ret = {
     from: (tabela: string) => {
       if (tabela === "organizations") {
         return leituraSimples(
@@ -179,17 +183,14 @@ function adminFalso(c: Cenario) {
         }),
       }),
     },
-    auth: {
-      admin: {
-        deleteUser: vi.fn(async (id: string) => {
-          passos.push(`auth.delete:${id}`);
-          return (c.deleteUserFalhaPara ?? []).includes(id)
-            ? { error: { message: "violates foreign key constraint" } }
-            : { error: null };
-        }),
-      },
-    },
   };
+  deleteUserMock.mockReset().mockImplementation(async (id: string) => {
+    passos.push(`auth.delete:${id}`);
+    return (c.deleteUserFalhaPara ?? []).includes(id)
+      ? { ok: false, error: "violates foreign key constraint" }
+      : { ok: true };
+  });
+  return ret;
 }
 
 const entrada = {
@@ -325,7 +326,7 @@ describe("a foto do perfil (#6002) sai com o login", () => {
       semVinculo: ["u1"],
       fotosDoPerfil: { "perfil/u1": ["arq-1"] },
     });
-    admin.auth.admin.deleteUser.mockResolvedValueOnce({ error: { message: "not found", status: 404 } } as never);
+    deleteUserMock.mockResolvedValueOnce({ ok: true });
     const r = await excluirOrganizacao(admin as never, entrada);
     expect(r.usuarios.removidos).toEqual(["u1"]);
     expect(passos).toContain("foto.remove:perfil/u1/arq-1");

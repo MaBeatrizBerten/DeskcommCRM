@@ -4,8 +4,8 @@
  * Só rótulos da agenda: o helper global nomesDosAtendentes continua nome-only.
  */
 import { isServiceRoleConfigured } from "@/lib/audit";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { logger } from "@/lib/logger";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { identidadeDoResponsavel, type IdentidadeDaAgenda, type TraduzirIdentidade } from "./identidade-do-responsavel";
 
 export async function rotulosDosResponsaveisDaAgenda(
@@ -15,27 +15,20 @@ export async function rotulosDosResponsaveisDaAgenda(
   const ids = [...new Set(membrosAtivosAutorizados.filter((id) => typeof id === "string" && id.trim()))];
   if (!ids.length) return new Map();
   const degradar = () => new Map(ids.map((id) => [id, identidadeDoResponsavel(id, null, true, t)]));
-  let admin: ReturnType<typeof createAdminClient>;
-  try {
-    if (!isServiceRoleConfigured()) {
-      logger.info("[agenda-responsaveis] identidade indisponível", { responsaveis: ids.length });
-      return degradar();
-    }
-    admin = createAdminClient();
-  } catch {
-    logger.warn("[agenda-responsaveis] leitura indisponível", { responsaveis: ids.length });
+  if (!isServiceRoleConfigured()) {
+    logger.info("[agenda-responsaveis] identidade indisponível", { responsaveis: ids.length });
     return degradar();
   }
   let falhas = 0;
   const pares = await Promise.all(ids.map(async (id): Promise<[string, IdentidadeDaAgenda]> => {
     try {
-      const { data, error } = await admin.auth.admin.getUserById(id);
+      const user = await adminAuth.getUserById(id);
       // Não atribuir a identidade de outra pessoa a este ID, mesmo em resposta inconsistente.
-      if (error || !data?.user || data.user.id !== id) {
+      if (!user || user.id !== id) {
         falhas += 1;
         return [id, identidadeDoResponsavel(id, null, true, t)];
       }
-      return [id, identidadeDoResponsavel(id, data.user, false, t)];
+      return [id, identidadeDoResponsavel(id, user, false, t)];
     } catch {
       falhas += 1;
       return [id, identidadeDoResponsavel(id, null, true, t)];

@@ -10,7 +10,11 @@
  *   · compromisso sem negócio vinculado não inventa contexto;
  *   · contato anonimizado (LGPD) não leva nome nem telefone ao convite.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+const getUserByIdAgenda = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { getUserById: getUserByIdAgenda },
+}));
 
 import {
   MAXIMO_DE_CONVIDADOS_DA_EQUIPE,
@@ -92,22 +96,13 @@ function dbFalso(
     };
     return q;
   };
+  getUserByIdAgenda.mockReset().mockImplementation(async (id: string) => {
+    const u = usuarios[id];
+    if (!u) return null;
+    return { id, email: u.email, user_metadata: { full_name: u.nome ?? null } };
+  });
   return {
     from: montar,
-    auth: {
-      admin: {
-        getUserById: async (id: string) => {
-          const u = usuarios[id];
-          if (!u) return { data: { user: null }, error: { message: "não existe" } };
-          return {
-            data: {
-              user: { id, email: u.email, user_metadata: { full_name: u.nome ?? null } },
-            },
-            error: null,
-          };
-        },
-      },
-    },
   } as never;
 }
 
@@ -364,6 +359,7 @@ describe("#4006 · quem sai do evento", () => {
 
   it("falha do cadastro de usuários também LANÇA, em vez de esquecer quem saiu", async () => {
     const db = dbFalso({ user_organizations: membros, calendar_connections: [] }, {});
+    getUserByIdAgenda.mockRejectedValueOnce(new Error("falha do cadastro"));
     await expect(emailsDeQuemSaiuDoEvento(db, ORG, [U_TIRADO], [])).rejects.toThrow();
   });
 });

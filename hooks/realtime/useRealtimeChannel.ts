@@ -2,7 +2,12 @@
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useId, useRef, useState, type RefObject } from "react";
 import { createClient, prepareRealtimeAuthentication } from "@/lib/supabase/browser";
-import { aoCancelarTroca, trocaDeOrganizacaoEmCurso } from "@/lib/realtime/troca-de-organizacao";
+import {
+  aoCancelarTroca,
+  createStandaloneRealtimeSubscription,
+  isSupabaseRealtimeConfigured,
+  trocaDeOrganizacaoEmCurso,
+} from "@/lib/realtime";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 
 /**
@@ -237,7 +242,6 @@ export function useRealtimeChannel(opts: UseRealtimeChannelOpts): {
       setStatus("closed");
       return;
     }
-    const supabase = createClient();
     const channelName = `${name}::${instanceId}`;
 
     const handler = (payload: unknown) => {
@@ -252,6 +256,47 @@ export function useRealtimeChannel(opts: UseRealtimeChannelOpts): {
       ultimaEntrega.current = Date.now();
       onChangeRef.current(payload);
     };
+
+    let supabase: ReturnType<typeof createClient> | null = null;
+    if (isSupabaseRealtimeConfigured()) {
+      try {
+        supabase = createClient();
+      } catch {
+        supabase = null;
+      }
+    }
+
+    if (!supabase) {
+      let cancelado = false;
+      const handle = createStandaloneRealtimeSubscription({
+        name: channelName,
+        pausarOculta,
+        onChange: handler,
+        onStatusChange: (next) => {
+          if (!cancelado) setStatus(next);
+        },
+        onSync: () => invalidarAfetadas(qc, queryKeysRef.current),
+        shouldSuppress: trocaDeOrganizacaoEmCurso,
+      });
+      if (retomarComReassinado.current) {
+        retomarComReassinado.current = false;
+        handler({ tipo: "reassinado" });
+      }
+      const soltarCancelamento = aoCancelarTroca((jaReleram) => {
+        if (cancelado) return;
+        const chaves = queryKeysRef.current;
+        if (chaves !== undefined || !qc || !jaReleram.has(qc)) {
+          if (chaves === undefined && qc) jaReleram.add(qc);
+          invalidarAfetadas(qc, chaves);
+        }
+        handler({ tipo: "reassinado" });
+      });
+      return () => {
+        soltarCancelamento();
+        cancelado = true;
+        handle.unsubscribe();
+      };
+    }
 
     // `active` guarda o canal VIGENTE. Cada tentativa cria um objeto novo, e a
     // comparação `active !== novo` nos callbacks descarta o que sobrou de uma

@@ -42,9 +42,9 @@
  * ASSINADO já autorizou, e devolve. É o mesmo uso que `lib/auth/provision.ts`
  * faz (`auth.admin.createUser`), e o que a própria issue sugere.
  */
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
-import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { urlDoSupabaseNoServidor } from "@/lib/supabase/url-do-servidor";
 
@@ -124,23 +124,18 @@ export async function criarContaDeConvite(params: {
   fullName: string;
   emailRedirectTo: string;
 }): Promise<ResultadoDaContaDeConvite> {
-  const admin = createAdminClient();
-  const { data, error } = await admin.auth.admin.createUser({
+  const created = await adminAuth.createUser({
     email: params.email,
     password: params.password,
-    email_confirm: false,
-    user_metadata: { invite_token: params.inviteToken, full_name: params.fullName },
+    emailConfirm: false,
+    userMetadata: { invite_token: params.inviteToken, full_name: params.fullName },
   });
 
-  if (error || !data?.user) {
-    const detalhe = error?.message ?? "sem usuário devolvido";
-    if (error?.status === 429) return { ok: false, motivo: "rate_limited" };
-    // `email_exists` é o código do GoTrue atual; versões anteriores só diziam
-    // 422 com "already been registered" na mensagem (mesma régua de
-    // `lib/auth/provision.ts`).
-    const jaExiste =
-      error?.code === "email_exists" || /already (been )?registered|already exists/i.test(detalhe);
-    if (jaExiste) return { ok: false, motivo: "conta_ja_existe" };
+  if (created.error || !created.user) {
+    const detalhe = created.message ?? "sem usuário devolvido";
+    if (created.error === "email_exists" || /already (been )?registered|already exists/i.test(detalhe)) {
+      return { ok: false, motivo: "conta_ja_existe" };
+    }
     return { ok: false, motivo: "criacao_recusada", detalhe };
   }
 
@@ -154,14 +149,14 @@ export async function criarContaDeConvite(params: {
   });
 
   if (erroResend) {
-    const { error: erroDelete } = await admin.auth.admin.deleteUser(data.user.id);
-    if (erroDelete) {
+    const removed = await adminAuth.deleteUser(created.user.id);
+    if (!removed.ok) {
       // A conta ficou para trás. Não dá para desfazer em silêncio: é o único
       // caso em que este caminho pode deixar uma conta órfã, e quem investiga
       // precisa achar a linha na trilha.
       logger.error("convite: não deu para desfazer a conta após falha no e-mail de confirmação", {
-        user_id: data.user.id,
-        detalhe: erroDelete.message,
+        user_id: created.user.id,
+        detalhe: removed.error,
       });
     }
     return {

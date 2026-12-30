@@ -23,6 +23,9 @@
  * (`pnpm test:db`).
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+vi.mock("@/lib/auth/engine/admin", () => ({
+  adminAuth: { deleteUser: async () => ({ ok: true }) },
+}));
 
 import { argumentos, bancoFalso, operacao, type BancoFalso, type Cadeia, type Resposta } from "@/tests/helpers/banco-falso-da-cobranca";
 
@@ -192,7 +195,6 @@ function admin() {
         },
       }),
     },
-    auth: { admin: { deleteUser: async () => ({ error: null }) } },
   };
 }
 

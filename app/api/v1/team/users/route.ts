@@ -19,7 +19,7 @@ import type { NextRequest } from "next/server";
  *    da empresa numa instalação de UMA empresa. Com várias empresas, o admin
  *    de empresa continua com o convite — a conta criada aqui é da instalação
  *    inteira. Limite de tentativas por organização antes de qualquer escrita.
- * 1. `admin.auth.admin.createUser` com a senha que o SERVIDOR gerou
+ * 1. `adminAuth.createUser` com a senha que o SERVIDOR gerou
  *    (`gerarSenhaProvisoria`), `email_confirm: true`
  *    (a conta nasce confirmada: quem provou quem é foi o administrador, e não
  *    há e-mail para confirmar) e `user_metadata.full_name`.
@@ -47,7 +47,7 @@ import type { NextRequest } from "next/server";
  *
  * ─── A senha em repouso e no log ────────────────────────────────────────────
  *
- * A senha nasce aqui, vai para o GoTrue e para a resposta desta requisição — e
+ * A senha nasce aqui, vai para o motor de auth próprio (`auth.users`) e para a resposta desta requisição — e
  * só: não é logada, não entra em audit (metadata leva e-mail e papel, nunca a
  * senha). A troca no primeiro acesso é o que a tira de circulação.
  */
@@ -65,6 +65,7 @@ import {
 } from "@/lib/cobranca/limites";
 import { requireSupportWrite } from "@/lib/impersonate/support";
 import { createTeamUserSchema, validateRequest } from "@/lib/schemas";
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { traduzir } from "@/lib/i18n/dicionario";
 import { logger } from "@/lib/logger";
@@ -83,7 +84,7 @@ const JANELA_SEGUNDOS = 3600;
 const FALHA_AO_CRIAR =
   "Não foi possível criar a conta. Se a pessoa já usa esta instalação, convide-a por e-mail.";
 
-/** O GoTrue responde este texto quando o e-mail já tem conta. */
+/** Padrões de erro devolvidos quando o e-mail já tem conta em `auth.users`. */
 function jaExisteConta(message: string | undefined): boolean {
   return /already\s+(been\s+)?registered|already\s+exists|email\s+exists/i.test(message ?? "");
 }
@@ -179,26 +180,28 @@ export async function POST(req: NextRequest): Promise<Response> {
   }
 
   const senha = gerarSenhaProvisoria();
-  const { data: criado, error: criaErr } = await admin.auth.admin.createUser({
+  const criado = await adminAuth.createUser({
     email,
     password: senha,
     // Quem prova que a pessoa é quem diz ser é quem administra a empresa. Sem
     // isto a conta nasceria pendente de um e-mail que, por definição, não vai
     // sair — e o login recusaria "e-mail não confirmado".
-    email_confirm: true,
-    user_metadata: { full_name: input.full_name },
+    emailConfirm: true,
+    userMetadata: { full_name: input.full_name },
   });
 
-  if (criaErr || !criado?.user) {
-    const motivo = jaExisteConta(criaErr?.message) ? "email_ja_tem_conta" : "gotrue_recusou";
-    // A mensagem do GoTrue pode citar a requisição — e ela tem a senha. Só o
-    // status/código entram no log.
+  if (criado.error || !criado.user) {
+    const motivo =
+      criado.error === "email_exists" || jaExisteConta(criado.message)
+        ? "email_ja_tem_conta"
+        : "gotrue_recusou";
+    // A mensagem do erro pode citar a requisição — e ela tem a senha. Só o
+    // código entra no log.
     logger.warn("team.users: createUser recusou", {
       organization_id: activeOrg.orgId,
       request_id: requestId,
       motivo,
-      status: criaErr?.status,
-      code: criaErr?.code,
+      code: criado.error,
     });
     // Sem `organizationId` de propósito: a linha fica na auditoria do dono da
     // instalação, junto com o motivo real.
@@ -239,13 +242,13 @@ export async function POST(req: NextRequest): Promise<Response> {
      * devolve a operação ao estado anterior. Falha do delete é registrada, não
      * engole a resposta: o cliente precisa saber que NÃO deu certo.
      */
-    const { error: desfazErr } = await admin.auth.admin.deleteUser(userId);
-    if (desfazErr) {
+    const desfaz = await adminAuth.deleteUser(userId);
+    if (!desfaz.ok) {
       logger.error("team.users: vínculo falhou e a conta não pôde ser removida", {
         organization_id: activeOrg.orgId,
         request_id: requestId,
         user_id: userId,
-        causa: desfazErr.message,
+        causa: desfaz.error,
       });
     }
     const limite = traduzirLimiteDoPlano(vinculoErr, authUser.idioma);

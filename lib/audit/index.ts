@@ -12,12 +12,26 @@ import { createHash } from "node:crypto";
 
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getSessionFromServerCookies } from "@/lib/auth/engine/service";
 import { env } from "@/lib/env";
+import { urlDoPostgrestNoServidor } from "@/lib/supabase/url-do-servidor";
 import type { AuditAction } from "./actions";
 import { metadataDaAtribuicaoDoModulo } from "./atribuicao-do-modulo";
 
 export function isServiceRoleConfigured(): boolean {
-  const key = env.SUPABASE_SERVICE_ROLE_KEY.trim();
+  const postgrestUrl = urlDoPostgrestNoServidor(env.POSTGREST_URL);
+  if (postgrestUrl) {
+    // Com POSTGREST_URL ativo, o client admin exige AUTH_JWT_SECRET >= 32 (falha fechado).
+    // Não prometa admin via SUPABASE_SERVICE_ROLE_KEY quando o transporte aponta ao PostgREST.
+    const authSecret = (env.AUTH_JWT_SECRET || process.env.AUTH_JWT_SECRET || "").trim();
+    return authSecret.length >= 32;
+  }
+
+  if (env.NEXT_PUBLIC_SUPABASE_URL !== undefined && !env.NEXT_PUBLIC_SUPABASE_URL.trim()) {
+    return false;
+  }
+
+  const key = (env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
   // NUNCA infira validade pelo comprimento. O Supabase emitia só JWT (200+
   // caracteres) — daí o `length > 50` original — e passou a emitir também a
   // chave curta `sb_secret_...` (~41 caracteres), que esse corte rejeitava
@@ -101,11 +115,9 @@ export async function audit(entry: AuditEntry): Promise<void> {
             };
         }
       } else if (entry.actorUserId && !entry.actorApiTokenId) {
-        const db = await createClient();
-        const {
-          data: { user },
-        } = await db.auth.getUser();
-        if (user?.id === entry.actorUserId) {
+        const ctx = await getSessionFromServerCookies();
+        if (ctx?.user.id === entry.actorUserId) {
+          const db = await createClient();
           const { readSupportContext } = await import("@/lib/impersonate/support");
           const support = await readSupportContext(db);
           if (support && support.organization_id === entry.organizationId)

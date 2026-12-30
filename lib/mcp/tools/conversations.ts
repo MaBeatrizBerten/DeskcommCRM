@@ -25,6 +25,7 @@ import { nomesDosAtendentesCom } from "@/lib/users/nome-do-atendente";
 import { nomesDeQuemEnviouCom } from "@/lib/users/nome-de-quem-enviou";
 import { falhaInterna } from "../falha-interna";
 import type { McpContext, McpToolDefinition } from "../types";
+import { storageFrom } from "@/lib/storage";
 
 /**
  * Conversa está na fila = sem dono ∧ status de espera.
@@ -385,7 +386,7 @@ export async function resolverMidiasDoHistorico(
   }
   if (aAssinar.length === 0) return out;
 
-  const storage = createAdminClient().storage.from(MEDIA_BUCKET);
+  const storage = storageFrom(MEDIA_BUCKET);
   await Promise.all(
     aAssinar.map(async (m) => {
       try {

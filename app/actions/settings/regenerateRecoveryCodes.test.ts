@@ -9,16 +9,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({ aal: "aal1" as "aal1" | "aal2", escritas: 0 }));
 
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
-vi.mock("@/lib/auth/server", () => ({ sessionAal: async () => h.aal }));
-vi.mock("@/lib/audit", () => ({ audit: vi.fn(), isServiceRoleConfigured: () => true }));
-vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({
-    auth: {
-      getUser: async () => ({ data: { user: { id: "11111111-1111-4111-8111-111111111111" } } }),
-      mfa: { listFactors: async () => ({ data: { totp: [{ status: "verified" }] } }) },
-    },
+vi.mock("@/lib/auth/server", () => ({
+  sessionAal: async () => h.aal,
+  isMfaEnrolled: async () => true,
+}));
+vi.mock("@/lib/auth/engine/service", () => ({
+  getSessionFromServerCookies: async () => ({
+    user: { id: "11111111-1111-4111-8111-111111111111" },
+    session: { id: "sessao-1", aal: h.aal },
   }),
 }));
+vi.mock("@/lib/audit", () => ({ audit: vi.fn(), isServiceRoleConfigured: () => true }));
 vi.mock("@/lib/supabase/admin", () => {
   const tabela = () => ({
     delete: () => ({

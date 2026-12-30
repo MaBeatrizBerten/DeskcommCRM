@@ -15,6 +15,7 @@
 import { logger } from "@/lib/logger";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { BUCKET_DAS_MIDIAS } from "@/lib/templates/midias";
+import { storageFrom } from "@/lib/storage";
 
 export async function apagarMidiasDoTemplate(
   caminhos: readonly string[],
@@ -22,7 +23,7 @@ export async function apagarMidiasDoTemplate(
 ): Promise<void> {
   if (caminhos.length === 0) return;
   try {
-    const { error } = await createAdminClient().storage.from(BUCKET_DAS_MIDIAS).remove([...caminhos]);
+    const { error } = await storageFrom(BUCKET_DAS_MIDIAS).remove([...caminhos]);
     if (!error) return;
   } catch {
     // A referência já foi gravada/apagada. Uma rejeição do transporte tem a

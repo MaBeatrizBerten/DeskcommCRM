@@ -35,6 +35,7 @@ import { MAX_MEDIA_BYTES } from "@/lib/messaging/media/types";
 import { descreverArquivoDaAbordagem } from "@/lib/prospecting/arquivo-da-abordagem";
 import { BUCKET_DA_MIDIA_DA_CAMPANHA } from "@/lib/prospecting/midia-da-abordagem";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { storageFrom } from "@/lib/storage";
 
 export const dynamic = "force-dynamic";
 
@@ -98,8 +99,7 @@ export async function POST(req: NextRequest): Promise<Response> {
 
   const { midia } = descrito;
   const admin = createAdminClient();
-  const { error } = await admin.storage
-    .from(BUCKET_DA_MIDIA_DA_CAMPANHA)
+  const { error } = await storageFrom(BUCKET_DA_MIDIA_DA_CAMPANHA, admin)
     .upload(midia.storage_path, Buffer.from(bytes), {
       contentType: midia.media_mime,
       upsert: false,

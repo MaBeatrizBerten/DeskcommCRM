@@ -12,6 +12,7 @@
  */
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { LoadedSkill } from './skills';
+import { storageFrom } from "@/lib/storage";
 
 const SKILL_ASSETS_BUCKET = 'skill-assets';
 
@@ -69,7 +70,7 @@ export async function readSkillReference(
     };
   }
   const objectPath = `${input.organizationId}/${skill.name}/${skill.versionId}/${input.refPath}`;
-  const { data, error } = await deps.admin.storage.from(SKILL_ASSETS_BUCKET).download(objectPath);
+  const { data, error } = await storageFrom(SKILL_ASSETS_BUCKET, deps.admin).download(objectPath);
   if (error || data === null) {
     return {
       ok: false,

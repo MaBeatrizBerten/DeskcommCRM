@@ -58,6 +58,7 @@
  * (o elo que decidiu) e, quando houve, `descartes`: é o que a Atividade mostra,
  * para a regra não virar caixa-preta.
  */
+import { adminAuth } from "@/lib/auth/engine/admin";
 import { registerAction } from "@/lib/automation/actions";
 import { escritaComMarca, marcaHerdadaDoEvento } from "@/lib/automation/parada-no-assistido";
 import type { ActionCtx, ActionResultDetail } from "@/lib/automation/types";
@@ -86,10 +87,10 @@ type NegocioDoContexto = { id: string; contact_id?: string | null };
  * ação: o dono já foi gravado, e a frase é informação — esconder uma atribuição
  * que aconteceu é pior do que não saber o nome dela (#3023).
  */
-async function nomeDaPessoa(ctx: ActionCtx, userId: string): Promise<string> {
-  const { data } = await ctx.admin.auth.admin.getUserById(userId);
+async function nomeDaPessoa(_ctx: ActionCtx, userId: string): Promise<string> {
+  const user = await adminAuth.getUserById(userId);
   return rotuloDoMembro({
-    full_name: data?.user?.user_metadata?.full_name as string | undefined,
+    full_name: user?.user_metadata?.full_name as string | undefined,
     user_id: userId,
   });
 }
